@@ -605,7 +605,7 @@ internal fun DownloadManagerScreen(
                         Icon(AppIcons.Download, null, Modifier.size(30.dp), tint = Muted)
                     }
                     Text("暂无离线缓存", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    Text("在剧集详情页或播放器的「更多设置」中即可离线缓存", color = Muted, fontSize = 13.sp)
+                    Text("打开任意剧集详情页，点「选集」旁的「下载」即可离线缓存", color = Muted, fontSize = 13.sp)
                 }
             }
         } else if (selectedDrama == null) {
