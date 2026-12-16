@@ -62,12 +62,32 @@ private val GlassRailWidth = 60.dp
 private val GlassRailMargin = 8.dp
 
 class MainActivity : ComponentActivity() {
+    private val pendingOpenDownloads = mutableStateOf(false)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false)) {
+            pendingOpenDownloads.value = true
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (TvMode.redirectFromPhoneIfNeeded(this)) return
+        // 先创建下载管理器，让上次没下完的任务在进程启动时恢复。
+        OfflineDownloadManager.get(this)
+        if (intent?.getBooleanExtra(OfflineDownloadService.EXTRA_OPEN_DOWNLOADS, false) == true) {
+            pendingOpenDownloads.value = true
+        }
         applyThemeWindow(storedThemePalette())
         setContent {
             val model: HongguoViewModel = viewModel()
+            LaunchedEffect(pendingOpenDownloads.value) {
+                if (pendingOpenDownloads.value) {
+                    pendingOpenDownloads.value = false
+                    model.openDownloadManagerFromNotification()
+                }
+            }
             val state by model.state.collectAsStateWithLifecycle()
             val snackbar = remember { SnackbarHostState() }
             // The style picks each page's layout; the mode picks light or dark colors for it.
@@ -104,6 +124,8 @@ class MainActivity : ComponentActivity() {
                         state.tab == AppTab.PLAYBACK_SETTINGS -> model.closePlaybackSettings()
                         state.tab == AppTab.ACCOUNT_SETTINGS -> model.closeAccountSettings()
                         state.tab == AppTab.STORAGE_SETTINGS -> model.closeStorageSettings()
+                        state.tab == AppTab.DOWNLOADS -> model.closeDownloadManager()
+                        state.tab == AppTab.DOWNLOAD_SETTINGS -> model.closeDownloadSettings()
                         state.tab == AppTab.ABOUT -> model.closeAbout()
                         state.tab in setOf(AppTab.HISTORY, AppTab.FAVORITES) -> model.closeLibrary()
                         state.tab in setOf(AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES) -> model.closeMyLibrary()
@@ -124,6 +146,7 @@ class MainActivity : ComponentActivity() {
                     val showNav = state.selectedCard == null && state.tab !in setOf(
                         AppTab.SEARCH, AppTab.RANK, AppTab.ACCOUNT, AppTab.SETTINGS, AppTab.THEME_STYLE,
                         AppTab.PLAYBACK_SETTINGS, AppTab.ACCOUNT_SETTINGS, AppTab.STORAGE_SETTINGS, AppTab.ABOUT, AppTab.PLAY_HISTORY, AppTab.LOCAL_FAVORITES,
+                        AppTab.DOWNLOADS, AppTab.DOWNLOAD_SETTINGS,
                     )
                     // 液态玻璃: the bar floats as a liquid-glass capsule and the page runs underneath it.
                     val floatingNav = showNav && state.navBarStyle == NavBarStyle.GLASS
@@ -246,6 +269,7 @@ class MainActivity : ComponentActivity() {
                                     onPlayback = { model.selectTab(AppTab.PLAYBACK_SETTINGS) },
                                     onAccount = { model.selectTab(AppTab.ACCOUNT_SETTINGS) },
                                     onStorage = { model.selectTab(AppTab.STORAGE_SETTINGS) },
+                                    onDownloads = model::openDownloadSettings,
                                     onBack = model::closeSettings)
                                 AppTab.THEME_STYLE -> ThemeStyleScreen(tabState, model, model::closeThemeStyle)
                                 AppTab.PLAYBACK_SETTINGS -> PlaybackSettingsScreen(tabState, model, model::closePlaybackSettings)
@@ -256,6 +280,14 @@ class MainActivity : ComponentActivity() {
                                     onOpenAccount = { model.selectTab(AppTab.ACCOUNT) },
                                     onBack = model::closeAccountSettings)
                                 AppTab.STORAGE_SETTINGS -> StorageSettingsScreen(updateState, updateModel, model::closeStorageSettings)
+                                AppTab.DOWNLOADS -> DownloadManagerScreen(
+                                    manager = model.downloadManager,
+                                    activeDownloadId = state.activeDownloadId,
+                                    onPlay = model::playDownload,
+                                    onOpenSettings = model::openDownloadSettings,
+                                    onBack = model::closeDownloadManager,
+                                )
+                                AppTab.DOWNLOAD_SETTINGS -> DownloadSettingsScreen(model.downloadManager, model::closeDownloadSettings)
                                 AppTab.ABOUT -> AboutSoftwareScreen(updateState, updateModel, model::closeAbout)
                                 AppTab.PLAY_HISTORY -> PlayHistoryScreen(tabState, model)
                                 AppTab.LOCAL_FAVORITES -> LocalFavoritesScreen(tabState, model)
@@ -359,7 +391,9 @@ private fun AnimatedContentTransitionScope<String>.pageTransition(from: String, 
             key == "tab_${AppTab.ACCOUNT.name}" -> 2
         key == "tab_${AppTab.SEARCH.name}" || key == "tab_${AppTab.RANK.name}" ||
             key == "tab_${AppTab.SETTINGS.name}" || key == "tab_${AppTab.ABOUT.name}" ||
-            key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" -> 1
+            key == "tab_${AppTab.PLAY_HISTORY.name}" || key == "tab_${AppTab.LOCAL_FAVORITES.name}" ||
+            key == "tab_${AppTab.DOWNLOADS.name}" -> 1
+        key == "tab_${AppTab.DOWNLOAD_SETTINGS.name}" -> 2
         else -> 0
     }
     val forward = depth(to) > depth(from)

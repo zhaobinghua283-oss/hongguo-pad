@@ -219,6 +219,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                          active: Boolean) {
     if (detail.episodes.isEmpty()) return
     val selected = state.episodePosition.coerceIn(detail.episodes.indices)
+    val noticeContext = LocalContext.current
+    LaunchedEffect(state.playerNotice) {
+        val notice = state.playerNotice ?: return@LaunchedEffect
+        Toast.makeText(noticeContext, notice, Toast.LENGTH_SHORT).show()
+    }
     val pager = rememberPagerState(initialPage = selected, pageCount = { detail.episodes.size })
     val latestSelected = rememberUpdatedState(selected)
     var scrollSyncing by remember { mutableStateOf<Int?>(null) }
@@ -541,7 +546,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 if (isVideoPage && activeVideo != null && playback.player != null) {
                     // 弹幕在画面之上、透明交互层之下：开关和设置都不影响单击、双击与横滑手势。
                     // 位置只跟顶栏和状态栏有关，竖屏从标题下方开始，横屏贴顶部，底部信息区不受影响。
-                    if (state.danmaku.enabled && !inPip) {
+                    if (!state.offlinePlayback && state.danmaku.enabled && !inPip) {
                         // 弹幕带按页面高度取占比，从顶栏下方开始铺：竖屏放横向视频时上方是黑边，
                         // 弹幕就落在这块空区里，不会被框进画面里一条窄带；横屏无顶栏，直接贴顶。
                         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -606,7 +611,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     state.preparing || (activeVideo != null && playback.player == null) || (playback.isBuffering && playback.playWhenReady) -> if (loadingAllowed) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(13.dp)) {
                             CircularProgressIndicator(Modifier.size(32.dp), color = Color.White, strokeWidth = 2.dp)
-                            Text(if (state.preparing) preparationLabel(state.preparationStage) else "正在缓冲", color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
+                            Text(if (state.preparing) (if (state.offlinePlayback) "正在读取下载文件" else preparationLabel(state.preparationStage)) else "正在缓冲", color = Color.White.copy(alpha = .85f), fontSize = 12.sp,
                                 modifier = Modifier.testTag("media_status"))
                             if (state.preparing && !touchLocked) TextButton(onClick = model::closePlayer) { Text("返回详情", color = Color.White.copy(alpha = .75f)) }
                         }
@@ -702,7 +707,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                     Icon(AppIcons.ChevronRight, null, tint = Color.White.copy(alpha = .8f), modifier = Modifier.size(22.dp))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    qualityButton()
+                    if (!state.offlinePlayback) qualityButton()
                     TextButton(onClick = { model.toggleFavorite(card) }, enabled = !favoriteBusy, modifier = Modifier.testTag("player_favorite_options")
                         .semantics { contentDescription = if (anyFavorite) "取消收藏" else "收藏" }) {
                         Icon(if (anyFavorite) AppIcons.StarFilled else AppIcons.Star, null,
@@ -745,7 +750,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         Icon(if (playback.playWhenReady && !playback.ended) AppIcons.Pause else AppIcons.PlayFilled, null,
                             tint = Color.White, modifier = Modifier.size(28.dp))
                     }
-                    IconButton(onClick = { model.playEpisode(selected + 1) }, enabled = selected + 1 < detail.episodes.size,
+                    IconButton(onClick = { model.nextEpisode() }, enabled = selected + 1 < detail.episodes.size,
                         modifier = Modifier.testTag("player_next").semantics { contentDescription = "下一集" }) {
                         Icon(AppIcons.SkipNext, null, tint = Color.White.copy(alpha = if (selected + 1 < detail.episodes.size) 1f else .35f),
                             modifier = Modifier.size(26.dp))
@@ -753,9 +758,11 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 } else Text("${playerTime(displayedPosition)} / $durationLabel",
                     modifier = Modifier.testTag("player_time"), color = Color.White.copy(alpha = .9f), fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
-                DanmakuControl(enabled = state.danmaku.enabled, onToggle = { model.setDanmakuEnabled(!state.danmaku.enabled) },
-                    onSettings = { showDanmaku = true })
-                if (landscape) qualityButton()
+                if (!state.offlinePlayback) {
+                    DanmakuControl(enabled = state.danmaku.enabled, onToggle = { model.setDanmakuEnabled(!state.danmaku.enabled) },
+                        onSettings = { showDanmaku = true })
+                }
+                if (landscape && !state.offlinePlayback) qualityButton()
                 TextButton(onClick = { showSpeed = !showSpeed; if (showSpeed) showQuality = false }, modifier = Modifier.testTag("player_speed")
                     .onGloballyPositioned { speedAnchor = it.boundsInRoot() }
                     .semantics { contentDescription = "播放速度，当前${playbackSpeedLabel(state.playbackSpeed)}" }) {

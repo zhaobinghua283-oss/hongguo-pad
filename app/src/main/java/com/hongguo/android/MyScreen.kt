@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountSection
@@ -118,10 +119,19 @@ internal fun MyScreen(
             onHistory = model::openPlayHistory,
         )
     }
+    val downloadSummary by model.downloadManager.summary.collectAsStateWithLifecycle()
+    val downloadStatus = when {
+        downloadSummary.inProgressCount > 0 -> "下载中 ${downloadSummary.inProgressCount}"
+        downloadSummary.pausedCount > 0 -> "已暂停 ${downloadSummary.pausedCount}"
+        downloadSummary.completedCount > 0 -> "已下 ${downloadSummary.completedCount} 集"
+        else -> null
+    }
     val menu: @Composable (Modifier) -> Unit = { menuModifier ->
         MyMainMenuCard(
             themeLabel = state.themeStyle.label,
             updateState = updateState,
+            downloadStatus = downloadStatus,
+            onDownloads = model::openDownloadManager,
             onSettings = openSettings,
             onAbout = openAbout,
             onQuickUpdate = updateModel::checkForUpdates,
@@ -455,6 +465,8 @@ private fun BentoStatTile(
 private fun MyMainMenuCard(
     themeLabel: String,
     updateState: UpdateUiState,
+    downloadStatus: String?,
+    onDownloads: () -> Unit,
     onSettings: () -> Unit,
     onAbout: () -> Unit,
     onQuickUpdate: () -> Unit,
@@ -470,6 +482,37 @@ private fun MyMainMenuCard(
             .border(1.dp, Line, shape),
     ) {
         Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("my_downloads")
+                    .clickable(onClick = onDownloads)
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Cream),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Download, null, Modifier.size(19.dp), tint = Ink)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("下载管理", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text("下载进度 · 离线视频", color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (downloadStatus != null) Text(downloadStatus, color = Muted, fontSize = 12.sp, maxLines = 1)
+                Icon(AppIcons.ChevronRight, null, Modifier.size(18.dp), tint = Muted)
+            }
+
+            HorizontalDivider(
+                color = Line.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -630,6 +673,7 @@ internal fun SystemSettingsScreen(
     onPlayback: () -> Unit,
     onAccount: () -> Unit,
     onStorage: () -> Unit,
+    onDownloads: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -705,6 +749,20 @@ internal fun SystemSettingsScreen(
                     iconTint = StatusOk,
                     tag = "settings_storage",
                     onClick = onStorage,
+                )
+                HorizontalDivider(
+                    color = Line.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(start = 68.dp, end = 16.dp),
+                )
+                SettingsHubRow(
+                    title = "下载设置",
+                    subtitle = "仅 Wi-Fi、并发数、默认画质与保存目录",
+                    pill = "离线缓存",
+                    icon = AppIcons.Download,
+                    iconBg = SoftOrange,
+                    iconTint = AccentInk,
+                    tag = "settings_downloads",
+                    onClick = onDownloads,
                 )
             }
         }
