@@ -69,6 +69,35 @@ public class PlaybackRecoveryTest {
         for (PlaybackDevice.Identity id : used) assertSame(used.get(0), id);
     }
 
+    @Test public void currentSingleIsTriedFirstAndFallsThroughToCompatibility() throws Exception {
+        List<String> order = new ArrayList<>();
+        AppSource.setCorePlaybackForTest((vid, quality, identity, deadline) -> {
+            order.add("single-tab");
+            throw new AppSource.EmptyPlaybackResponseException();
+        }, null);
+        AppSource.setAdditionalPlaybackForTest(null, (vid, quality, identity, deadline) -> {
+            order.add("single");
+            return track;
+        }, unexpectedGuest);
+        AppSource.setCurrentSingleForTest((vid, quality, identity, deadline) -> {
+            order.add("current");
+            throw new AppSource.EmptyPlaybackResponseException();
+        });
+        assertSame(track, AppSource.fetch("1", "auto", "99"));
+        assertEquals(java.util.Arrays.asList("current", "single-tab", "single"), order);
+        assertEquals(1, registrations.get());
+    }
+
+    @Test public void currentSingleSuccessWinsWithoutLegacyRequests() throws Exception {
+        List<String> order = new ArrayList<>();
+        AppSource.setCurrentSingleForTest((vid, quality, identity, deadline) -> {
+            order.add("current");
+            return track;
+        });
+        assertSame(track, AppSource.fetch("1", "auto", "99"));
+        assertEquals(java.util.Arrays.asList("current"), order);
+    }
+
     @Test public void persistentEmptyYieldsToCompatibilityWithoutRereadingOrRegistering() throws Exception {
         AtomicInteger singles = new AtomicInteger();
         AppSource.setSinglePlaybackForTest((vid, quality, identity, deadline) -> {

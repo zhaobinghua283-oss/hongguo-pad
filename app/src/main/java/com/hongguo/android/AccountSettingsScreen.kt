@@ -78,7 +78,7 @@ internal fun AccountSettingsScreen(
     onOpenAccount: () -> Unit,
     onBack: () -> Unit,
 ) {
-    val state by accountModel.state.collectAsStateWithLifecycle()
+    val state by accountModel.reservationState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val sessionKey = accountModel.sessionKey
     val ownerKey = accountModel.ownerKey

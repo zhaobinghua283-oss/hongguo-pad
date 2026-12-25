@@ -22,7 +22,9 @@ class UpdateSourcesTest {
 
     @Test fun canonicalAndProxyReleaseUrlsAndSignedGithubAssetsAreAccepted() {
         for (url in listOf(apk, manifest, "https://gh-proxy.com/$apk", "https://ghfast.top/$manifest",
-            "https://release-assets.githubusercontent.com/asset/file?sig=public-test", "https://objects.githubusercontent.com/asset?download=1")) {
+            "https://release-assets.githubusercontent.com/asset/file?sig=public-test", "https://objects.githubusercontent.com/asset?download=1",
+            "https://gh-proxy.com/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json?sp=r&sig=public-test",
+            "https://ghfast.top/https://objects.githubusercontent.com/github-production-release-asset/3/4/update.json?sp=r&sig=public-test")) {
             assertEquals(url, UpdateSources.checkedTransportUri(url).toString())
         }
     }
@@ -38,6 +40,9 @@ class UpdateSourcesTest {
     @Test fun proxyCannotBeUsedAsGenericForwarderOrRedirectEscape() {
         for (url in listOf("https://gh-proxy.com/https://evil.example/file.apk", "https://ghfast.top/https://127.0.0.1/update.json",
             "https://gh-proxy.com/https://ghfast.top/$apk", "https://ghfast.top/$apk?query=fixture",
+            "https://gh-proxy.com/https://release-assets.githubusercontent.com.evil.invalid/a?x=1",
+            "https://gh-proxy.com/https://release-assets.githubusercontent.com/a?x=1#fragment",
+            "https://gh-proxy.com/https://github.com/O/R/releases/download/v1/a.apk?x=1",
             "https://gh-proxy.com.attacker.example/$apk", "https://user:fixture@gh-proxy.com/$apk",
             "https://gh-proxy.com:444/$apk", "https://ghfast.top/https://github.com/O/R/releases/download/v1/a%252f.apk",
             "https://gh-proxy.com/", "https://raw.githubusercontent.com/O/R/main/update.json", "http://release-assets.githubusercontent.com/a")) {
@@ -53,6 +58,13 @@ class UpdateSourcesTest {
             "https://ghfast.top$tagged").toString())
         reject { UpdateSources.resolveRedirect(initial, "//attacker.example/file.apk") }
         reject { UpdateSources.resolveRedirect(initial, "/https://attacker.example/file.apk") }
+    }
+
+    @Test fun proxyWrappedSignedAssetRedirectKeepsItsExpiringQuery() {
+        val initial = URI("https://gh-proxy.com/$manifest")
+        val wrapped = "https://gh-proxy.com/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json?sp=r&sig=public-test"
+        assertEquals(wrapped, UpdateSources.resolveRedirect(initial, wrapped).toString())
+        reject { UpdateSources.resolveRedirect(initial, "https://gh-proxy.com/https://evil.example/update.json?x=1") }
     }
 
     private fun reject(action: () -> Unit) {

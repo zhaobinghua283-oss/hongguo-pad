@@ -103,6 +103,7 @@ internal fun DownloadEpisodePicker(
     quality: String,
     manager: OfflineDownloadManager,
     currentEpisodeIndex: Int = 0,
+    initialSelectedIds: List<String> = emptyList(),
     onOpenManager: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
@@ -125,8 +126,14 @@ internal fun DownloadEpisodePicker(
     var chosenQuality by rememberSaveable(detail.id) {
         mutableStateOf(settings.defaultQuality.ifBlank { quality }.trim().lowercase(Locale.ROOT))
     }
-    var selectedIds by rememberSaveable(detail.id) { mutableStateOf<List<String>>(emptyList()) }
-    var activeRange by rememberSaveable(detail.id) { mutableIntStateOf(0) }
+    var selectedIds by rememberSaveable(detail.id) { mutableStateOf(initialSelectedIds) }
+    var activeRange by rememberSaveable(detail.id) {
+        mutableIntStateOf(
+            initialSelectedIds.firstNotNullOfOrNull { id ->
+                detail.episodes.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.div(30)
+            } ?: 0,
+        )
+    }
     var submitting by remember { mutableStateOf(false) }
     var awaitingPermission by rememberSaveable(detail.id) { mutableStateOf(false) }
     var error by rememberSaveable(detail.id) { mutableStateOf<String?>(null) }

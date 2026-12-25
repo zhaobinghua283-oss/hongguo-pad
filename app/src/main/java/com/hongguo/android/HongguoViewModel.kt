@@ -197,19 +197,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             // 档位顺序改过（稀疏在前），旧键的值含义已不同，直接换新键从默认档开始。
             density = preferences.getInt("danmaku_density_v2", DanmakuPrefs.DENSITY_DEFAULT),
         ).normalized(),
-        playerGestures = PlayerGestureSettings(
-            leftVertical = LandscapeVerticalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
-                LandscapeVerticalGesture.BRIGHTNESS,
-            ),
-            rightVertical = LandscapeVerticalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
-                LandscapeVerticalGesture.VOLUME,
-            ),
-            horizontal = LandscapeHorizontalGesture.fromKey(
-                preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
-                LandscapeHorizontalGesture.SEEK,
-            ),
+        playerGestures = PlayerGestureSettings.fromStored(
+            left = preferences.getString(PlayerGestureSettings.PREF_LEFT_VERTICAL, null),
+            right = preferences.getString(PlayerGestureSettings.PREF_RIGHT_VERTICAL, null),
+            horizontal = preferences.getString(PlayerGestureSettings.PREF_HORIZONTAL, null),
+            middle = preferences.getString(PlayerGestureSettings.PREF_MIDDLE_VERTICAL, null),
         ),
         themeStyle = AppThemeStyle.fromKey(preferences.getString(ThemePreferences.STYLE, null)),
         themeMode = ThemeMode.stored(preferences.getString(ThemePreferences.MODE, null),
@@ -759,6 +751,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         mutableState.update { it.copy(playerGestures = it.playerGestures.copy(rightVertical = gesture)) }
     }
 
+    fun setLandscapeMiddleGesture(gesture: LandscapeVerticalGesture) {
+        preferences.edit { putString(PlayerGestureSettings.PREF_MIDDLE_VERTICAL, gesture.key) }
+        mutableState.update { it.copy(playerGestures = it.playerGestures.copy(middleVertical = gesture)) }
+    }
+
     fun setLandscapeHorizontalGesture(gesture: LandscapeHorizontalGesture) {
         preferences.edit { putString(PlayerGestureSettings.PREF_HORIZONTAL, gesture.key) }
         mutableState.update { it.copy(playerGestures = it.playerGestures.copy(horizontal = gesture)) }
@@ -1021,9 +1018,10 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         if (local == null) releaseDownload()
-        val reusedQueued = current.queuedNextVideo?.takeIf { it.episodeId == episode.id }
+        // 本集已有下载好的本地文件时，网络预取/无缝预加载一律让位给本地文件，避免重复取流。
+        val reusedQueued = if (local == null) current.queuedNextVideo?.takeIf { it.episodeId == episode.id } else null
         val staleQueued = current.queuedNextVideo?.takeIf { it !== reusedQueued }
-        if (reusedQueued != null) {
+        if (reusedQueued != null || local != null) {
             nextPreload?.discard()
             nextPreload = null
         } else if (nextPreload?.episodeId != episode.id) {
@@ -1054,7 +1052,11 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
             ?: preferences.getLong("${resumeKey(historyOwner, detail.id)}.${episode.id}.position", 0)
         mutableState.update {
             it.copy(episodePosition = position, preparing = readyVideo == null, video = readyVideo, activeDownloadId = local?.id,
-                queuedNextVideo = null, preparationStage = if (current.offlinePlayback) "正在读取下载文件" else "正在获取片源", preparationDone = 0, preparationTotal = 0,
+                queuedNextVideo = null, preparationStage = when {
+                    current.offlinePlayback -> "正在读取下载文件"
+                    local != null -> "正在读取本地缓存"
+                    else -> "正在获取片源"
+                }, preparationDone = 0, preparationTotal = 0,
                 playbackError = null, playbackStatus = if (readyVideo == null) "" else "正在载入播放器",
                 firstFrameRendered = false, resumePositionMs = savedPosition, resumePlayWhenReady = playWhenReady, playerOpen = true,
                 detailReturnsToPlayer = false, lastTransitionAutomatic = automatic,
@@ -1184,6 +1186,8 @@ class HongguoViewModel(application: Application) : AndroidViewModel(application)
         if (current.queuedNextVideo?.episodeId == episode.id || nextPreload?.episodeId == episode.id) return
         if (prefetchAttemptedFor == requestId) return
         prefetchAttemptedFor = requestId
+        // 下一集已下载到本地：切集时直接读本地文件，这里不再联网预取（否则预取结果会盖过本地缓存）。
+        if (completedDownload(detail.id, episode.id) != null) return
         discardPrefetch()
         val preload = EpisodePreload(episode.id, ::releaseVideo)
         nextPreload = preload

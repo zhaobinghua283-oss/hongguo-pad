@@ -114,8 +114,21 @@ class AccountRepositoryTest {
             reservationsError?.let { throw it }
             return reservationsValue.filter { it.online == online }
         }
+        var setFavoriteRefusals = 0
+        var rotateCalls = 0
+        var rotateError: Exception? = null
+        override fun rotateDevice(credentials: AccountCredentials): AccountCredentials {
+            rotateCalls++
+            rotateError?.let { throw it }
+            return credentials.copy(deviceId = "7100000000000000009", installId = "7200000000000000009",
+                device = mapOf("device_type" to "Pixel 8"))
+        }
         override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) {
             beforeFavoriteWrite?.invoke(); setFavoriteCalls++; writeError?.let { throw it }
+            if (setFavoriteRefusals > 0) {
+                setFavoriteRefusals--
+                throw AccountProtocolException("账号接口不可用（错误码 101144）", 101144, businessRefusal = true)
+            }
             if (applyFavorite) favoritesValue = if (add) listOf(CloudFavorite(series, 1700000000000)) else emptyList()
         }
         override fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int) {
@@ -802,6 +815,28 @@ class AccountRepositoryTest {
         assertEquals(1, api.setFavoriteCalls)
     }
 
+    @Test fun riskControlRefusalRotatesDeviceIdentityAndRetriesTheFavoriteOnce() = runTest {
+        val store = signedStore(); val api = Gateway().apply { setFavoriteRefusals = 1 }
+        val repo = repository(store, api); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey); runCurrent()
+        assertEquals(1, api.rotateCalls)
+        assertEquals(2, api.setFavoriteCalls)
+        assertEquals("7100000000000000009", store.value.credentials!!.deviceId)
+        assertTrue(repo.state.value.favorites.any { it.card.id == card.id })
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        assertEquals("已收藏", repo.state.value.message)
+    }
+
+    @Test fun repeatedRiskControlRefusalIsNotRetriedMoreThanOnce() = runTest {
+        val api = Gateway().apply { setFavoriteRefusals = 2 }
+        val repo = repository(signedStore(), api); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey); runCurrent()
+        assertEquals(1, api.rotateCalls)
+        assertEquals(2, api.setFavoriteCalls)
+        assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+        assertTrue(repo.state.value.message!!.contains("不确定"))
+    }
+
     @Test fun confirmedFavoriteWithPartialMetadataKeepsItsTitleAndPosterAfterRefresh() = runTest {
         val api = Gateway().apply { applyFavorite = false }
         val repo = repository(signedStore(), api); runCurrent()
@@ -830,6 +865,62 @@ class AccountRepositoryTest {
         assertEquals(1, api.setFavoriteCalls)
         assertTrue(repo.state.value.favorites.any { it.card.id == card.id })
         assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+    }
+
+    @Test fun favoriteTapShowsAtOnceAndSkipsThePreWriteRead() = runTest {
+        val store = signedStore(); val api = Gateway()
+        val repo = repository(store, api); runCurrent()
+        val readsBefore = api.favoritesCalls
+        var busyDuringWrite = false
+        var uncertainDuringWrite = false
+        var shownDuringWrite: List<String> = emptyList()
+        api.beforeFavoriteWrite = {
+            busyDuringWrite = card.id in repo.state.value.favoriteBusyIds
+            uncertainDuringWrite = card.id in repo.state.value.favoriteUncertainIds
+            shownDuringWrite = repo.state.value.favorites.map { it.card.id }
+        }
+        repo.setFavorite(card, true, repo.ownerKey)
+        // 点击返回时网络还没开始，界面已按意图显示；本机缓存尚未被乐观值污染。
+        assertEquals(listOf(card.id), repo.state.value.favorites.map { it.card.id })
+        assertEquals(setOf(card.id), repo.state.value.favoriteBusyIds)
+        assertTrue(store.value.accounts.getValue(uid).favorites.isEmpty())
+        runCurrent()
+        assertTrue(busyDuringWrite)
+        assertTrue(uncertainDuringWrite)
+        assertEquals(listOf(card.id), shownDuringWrite)
+        assertEquals(readsBefore + 1, api.favoritesCalls) // 只有写后的回读确认，没有写前预读
+        assertEquals(1, api.setFavoriteCalls)
+        assertEquals(listOf(card.id), repo.state.value.favorites.map { it.card.id })
+        assertTrue(repo.state.value.favoriteBusyIds.isEmpty())
+        assertFalse(card.id in repo.state.value.favoriteUncertainIds)
+        assertEquals("已收藏", repo.state.value.message)
+    }
+
+    @Test fun favoriteTapRollsBackToTheConfirmedStateWhenTheWriteFails() = runTest {
+        val api = Gateway().apply { writeError = IOException("lost reply") }
+        val repo = repository(signedStore(), api); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey)
+        assertEquals(listOf(card.id), repo.state.value.favorites.map { it.card.id })
+        runCurrent()
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+        assertTrue(repo.state.value.favoriteBusyIds.isEmpty())
+        assertEquals(1, api.setFavoriteCalls)
+        assertTrue(repo.state.value.message!!.contains("不确定"))
+    }
+
+    @Test fun favoriteRemovalShowsAtOnceAndRevertsWhenTheCloudKeepsIt() = runTest {
+        val api = Gateway()
+        val repo = repository(signedStore(), api); runCurrent()
+        repo.setFavorite(card, true, repo.ownerKey); runCurrent()
+        assertTrue(repo.state.value.favorites.any { it.card.id == card.id })
+        api.applyFavorite = false
+        repo.setFavorite(card, false, repo.ownerKey)
+        assertTrue(repo.state.value.favorites.isEmpty())
+        runCurrent()
+        assertEquals(listOf(card.id), repo.state.value.favorites.map { it.card.id })
+        assertTrue(card.id in repo.state.value.favoriteUncertainIds)
+        assertTrue(repo.state.value.favoriteBusyIds.isEmpty())
     }
 
     @Test fun wrongSmsCodeStaysOnTheCodeStepWhileAnEndedSessionDoesNot() = runTest {

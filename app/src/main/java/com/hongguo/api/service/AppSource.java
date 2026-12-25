@@ -1,6 +1,8 @@
 package com.hongguo.api.service;
 
 import com.hongguo.api.playback.AndroidPlaybackProfile;
+import com.hongguo.api.playback.PlaybackConfig;
+import com.hongguo.api.playback.PlaybackConfigStore;
 import com.hongguo.api.core.PlayerSign;
 import com.hongguo.api.core.PureSign;
 import com.hongguo.api.core.Spade;
@@ -20,6 +22,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -131,7 +134,9 @@ public final class AppSource {
         if (identity == null) identity = PlaybackDevice.fresh();
 
         // Core 1.1.9 and iOS 0.1.36: try each model endpoint once with the same identity.
-        for (ModelRoute route : ModelRoute.values()) {
+        // 线路顺序与 SINGLE_CURRENT 开关来自取流配置（远程可热更新），内置默认与 1.2.4 一致。
+        PlaybackConfig activeConfig = PlaybackConfigStore.current();
+        for (ModelRoute route : ModelRoute.ordered(activeConfig)) {
             SinglePlayback reader = route.reader;
             if (reader == null) continue;
             checkPlaybackCancellation();
@@ -141,12 +146,13 @@ public final class AppSource {
                 Stream.VideoTrack track = reader.get(vid, quality, identity, nativeDeadline);
                 checkPlaybackCancellation();
                 if (track != null) {
-                    if (com.hongguo.android.BuildConfig.DEBUG)
-                        android.util.Log.d("PlaybackSource", "Resolved " + route.name());
+                    android.util.Log.i("PlaybackSource", "Resolved " + route.name());
                     return nativeResult(track, identity, deadline);
                 }
+                android.util.Log.w("PlaybackSource", route.name() + " -> no model");
                 attempts.invalidModel = true;
             } catch (Exception error) {
+                android.util.Log.w("PlaybackSource", route.name() + " failed: " + describePlaybackError(error));
                 attempts.record(error, identity);
                 if (route == ModelRoute.TAB_V5 && guest == null && error instanceof SocketTimeoutException)
                     throw attempts.failure();
@@ -162,17 +168,22 @@ public final class AppSource {
                 model = route.post ? playbackPost.post(body, identity, route.host, nativeDeadline)
                         : playbackTab.get(vid, identity, nativeDeadline);
             } catch (PlaybackRejectedException | EmptyPlaybackResponseException | PlaybackHttpException | IOException error) {
+                android.util.Log.w("PlaybackSource", "compat " + (route.post ? "POST " : "GET ") + route.host
+                        + " failed: " + describePlaybackError(error));
                 attempts.record(error, identity);
                 continue;
             }
             if (model == null) {
+                android.util.Log.w("PlaybackSource", "compat " + route.host + " -> no model");
                 attempts.invalidModel = true;
                 continue;
             }
             try {
                 Stream.VideoTrack track = resolveReceivedModel(vid, model, quality, nativeDeadline);
+                android.util.Log.i("PlaybackSource", "Resolved compat " + route.host);
                 return nativeResult(track, identity, deadline);
             } catch (Exception error) {
+                android.util.Log.w("PlaybackSource", "compat " + route.host + " parse failed: " + describePlaybackError(error));
                 attempts.record(error, identity);
             }
         }
@@ -182,9 +193,12 @@ public final class AppSource {
             Stream.VideoTrack track = guest.get(seriesId, vid, deadline);
             checkPlaybackCancellation();
             if (System.nanoTime() >= deadline) throw new SocketTimeoutException("播放取流超时");
+            android.util.Log.i("PlaybackSource", "Resolved guest public playback");
             return track;
         }
-        throw attempts.failure();
+        Exception failure = attempts.failure();
+        android.util.Log.w("PlaybackSource", "All playback routes failed: " + describePlaybackError(failure));
+        throw failure;
     }
 
     private static Stream.VideoTrack nativeResult(Stream.VideoTrack track, PlaybackDevice.Identity identity,
@@ -386,7 +400,10 @@ public final class AppSource {
     }
 
     private enum ModelRoute {
+        /** 7.4.7.32 官方单集取流（2026-12-24 起上游签名信封变更后的主线路）。 */
+        SINGLE_CURRENT(AppSource::fetchSingleCurrent),
         SINGLE_TAB((v, q, i, d) -> fetchTabV5(v, q, i, d, true)),
+        /** 便携 V5（12-16 临时方案）与旧单集 V5，作为兼容回退。 */
         SINGLE_V5(AppSource::fetchSingleV5),
         MOBILE_V5((v, q, i, d) -> fetchMobileV5(v, q, i, d, false)),
         LEGACY_MULTI((v, q, i, d) -> fetchMobileV5(v, q, i, d, true)),
@@ -399,6 +416,19 @@ public final class AppSource {
         ModelRoute(SinglePlayback reader) {
             this.defaultReader = reader;
             this.reader = reader;
+        }
+
+        /** 按取流配置决定尝试顺序；配置未列出任何已知线路时退回内置全部线路顺序。 */
+        static List<ModelRoute> ordered(PlaybackConfig config) {
+            List<ModelRoute> result = new ArrayList<>();
+            for (String name : config.getModelRoutes()) {
+                for (ModelRoute route : values()) {
+                    if (route.name().equals(name) && !result.contains(route)) result.add(route);
+                }
+            }
+            if (result.isEmpty()) result.addAll(Arrays.asList(values()));
+            if (!config.getSingleCurrent().getEnabled()) result.remove(SINGLE_CURRENT);
+            return result;
         }
     }
 
@@ -416,6 +446,11 @@ public final class AppSource {
         }
         if (playback != null) ModelRoute.MOBILE_V5.reader = playback;
         publicPlayback = playback == null ? PublicEpisodeSource::fetch : null;
+    }
+
+    /** 仅替换 7.4.7.32 单集主线路，用于验证它排在最前并可与兼容线路组合。 */
+    static void setCurrentSingleForTest(SinglePlayback reader) {
+        ModelRoute.SINGLE_CURRENT.reader = reader;
     }
 
     static void setAdditionalPlaybackForTest(SinglePlayback tab, SinglePlayback single, PublicPlayback guest) {
@@ -963,6 +998,40 @@ public final class AppSource {
         MobilePlayerV5.Request signed = MobilePlayerV5.request(vid, identity.deviceId, identity.iid,
                 identity.cdid, System.currentTimeMillis(), identity.egdi, legacy);
         return resolveReceivedModel(vid, parseMobileResponse(vid, postModel(signed, deadline)), quality, deadline);
+    }
+
+    /** 7.4.7.32 官方单集取流（2026-12-24 签名信封变更后的主线路）；地址、参数与请求体来自取流配置。 */
+    private static Stream.VideoTrack fetchSingleCurrent(String vid, String quality, PlaybackDevice.Identity identity,
+            long deadline) throws Exception {
+        checkPlaybackCancellation();
+        PlaybackConfig config = PlaybackConfigStore.current();
+        List<MobilePlayerV5.Request> requests = MobilePlayerV5.requestSingleCurrent(vid, config,
+                identity.deviceId, identity.iid, identity.cdid, System.currentTimeMillis());
+        Exception last = null;
+        for (MobilePlayerV5.Request signed : requests) {
+            checkPlaybackCancellation();
+            if (System.nanoTime() >= deadline) break;
+            try {
+                return resolveReceivedModel(vid, parseSingleResponse(vid, postModel(signed, deadline)), quality, deadline);
+            } catch (PlaybackRejectedException | InterruptedIOException terminal) {
+                throw terminal;
+            } catch (Exception error) {
+                last = error;
+            }
+        }
+        if (last != null) throw last;
+        throw new SocketTimeoutException("播放取流超时，请稍后重试");
+    }
+
+    private static String describePlaybackError(Throwable error) {
+        StringBuilder text = new StringBuilder(error.getClass().getSimpleName());
+        if (error.getMessage() != null) text.append(": ").append(error.getMessage());
+        Throwable cause = error.getCause();
+        if (cause != null && cause != error)
+            text.append(" <- ").append(cause.getClass().getSimpleName()).append(": ").append(cause.getMessage());
+        for (Throwable item : error.getSuppressed())
+            text.append(" | ").append(item.getClass().getSimpleName()).append(": ").append(item.getMessage());
+        return text.toString();
     }
 
     private static Stream.VideoTrack fetchSingleV5(String vid, String quality, PlaybackDevice.Identity identity,

@@ -88,4 +88,43 @@ class MobilePlayerV5Test {
         assertTrue(request.url.startsWith(MobilePlayerV5.ENDPOINT + "?"))
         assertEquals(0, Signer(mobileV5 = true).branch(request.url.substringAfter('?'), request.body, 1800000000))
     }
+
+    /** 2026-12-24 起 7.4.7.32 官方单集取流：reading.snssdk.com + 扁平 body + 新信封。 */
+    @Test fun currentSingleRequestMatchesThe74732WireShape() {
+        val request = MobilePlayerV5.requestSingleCurrent(
+            "1234", "1234567890123456789", "9876543210987654321", "synthetic", 1800000000000
+        )
+        assertTrue(request.url.startsWith(MobilePlayerV5.CURRENT_SINGLE_ENDPOINT + "?"))
+        val query = request.url.substringAfter('?').split('&')
+        assertEquals(21, query.size)
+        for (expected in listOf(
+            "aid=8662", "app_name=novelread", "version_code=74732", "version_name=7.4.7.32",
+            "update_version_code=74732", "manifest_version_code=74732", "os=android", "ssmix=a",
+            "channel=update_64", "device_platform=android", "device_type=25053RT47C",
+            "device_brand=Redmi", "os_version=16", "os_api=36", "ac=wifi", "language=zh",
+            "host_abi=arm64-v8a", "iid=9876543210987654321", "cdid=synthetic",
+            "device_id=1234567890123456789",
+        )) assertTrue("Missing $expected in $query", expected in query)
+        val ticket = query.last()
+        assertTrue(ticket, ticket.startsWith("_rticket=180000000000") && ticket.length == 22)
+        assertEquals("gzip", request.headers["Content-Encoding"])
+        assertEquals("okhttp/4.12.0", request.headers["User-Agent"])
+        assertEquals("application/json", request.headers["Accept"])
+        assertEquals(digest("MD5", request.body).hex().uppercase(), request.headers["x-ss-stub"])
+        assertEquals("1800000000", request.headers["x-khronos"])
+        assertTrue(request.headers["x-medusa"]!!.isNotBlank())
+        assertTrue(request.headers["x-helios"]!!.isNotBlank())
+        assertFalse(request.headers.keys.any { it.equals("Cookie", ignoreCase = true) })
+        val body = JSONObject(GZIPInputStream(ByteArrayInputStream(request.body)).bufferedReader().readText())
+        assertEquals("1234", body.getString("video_id"))
+        assertEquals(0, body.getInt("video_id_type"))
+        assertEquals(4, body.getInt("device_level"))
+        assertTrue(body.getBoolean("need_all_video_definition"))
+        assertFalse(body.getBoolean("need_mp4_align"))
+        assertFalse(body.getBoolean("use_os_player"))
+        assertEquals(1024, body.getInt("video_platform"))
+        assertEquals(4, body.getInt("source"))
+        assertEquals("", body.getString("from_video_id"))
+        assertFalse(body.has("biz_param"))
+    }
 }

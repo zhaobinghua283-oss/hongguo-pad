@@ -16,6 +16,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
@@ -115,6 +117,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hongguo.account.AccountSessionStatus
+import com.hongguo.account.protocol.RelatedWork
+import com.hongguo.account.protocol.RelatedWorks
+import com.hongguo.android.comments.SeriesReviewFormat
 import com.hongguo.android.danmaku.DanmakuOverlay
 import com.hongguo.android.danmaku.DanmakuPrefs
 import androidx.media3.common.Player
@@ -234,6 +239,8 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // Full screen: the drama's details beside the title instead of leaving the player for its page.
     var showInfo by rememberSaveable(detail.id) { mutableStateOf(false) }
     var showDanmaku by rememberSaveable(detail.id) { mutableStateOf(false) }
+    // 播放页直接离线缓存：不用退回详情页就能选当前集或往后几集。
+    var showDownload by rememberSaveable(detail.id) { mutableStateOf(false) }
     var doubleSpeedHeld by remember(state.video?.requestId) { mutableStateOf(false) }
     var seeking by remember(state.video?.requestId) { mutableStateOf(false) }
     var seekFraction by remember(state.video?.requestId) { mutableStateOf<Float?>(null) }
@@ -286,10 +293,20 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
     // The current episode stays attached while the user drags, so its picture slides away with the page instead of
     // vanishing at drag start. Automatic sequential transitions stay attached continuously without waiting on a slide.
     val selectedEpisodeId = detail.episodes[selected].id
+    // 当前集的离线缓存状态，只决定播放页下载入口上的字和图标。
+    val allDownloads by model.downloadManager.downloads.collectAsStateWithLifecycle()
+    val selectedDownloadState = remember(allDownloads, detail.id, selectedEpisodeId) {
+        val states = allDownloads.filter { it.series.id == detail.id && it.episode.id == selectedEpisodeId }.map { it.state }
+        when {
+            DownloadState.COMPLETED in states -> DownloadState.COMPLETED
+            DownloadState.DOWNLOADING in states || DownloadState.QUEUED in states -> DownloadState.DOWNLOADING
+            else -> null
+        }
+    }
     val selectedPageSettled = animatingSync == null && (state.lastTransitionAutomatic || pager.settledPage == selected)
     val activeVideo = state.video?.takeIf { selectedPageSettled && it.episodeId == selectedEpisodeId }
     // A temporary drag disables the owner without discarding this request's pause/resume intent.
-    val sheetOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku
+    val sheetOpen = showEpisodes || showSpeed || showQuality || showInfo || showDanmaku || showDownload
     val temporaryDoubleSpeed = doubleSpeedHeld && activeVideo != null && !sheetOpen
     val holdSpeed = maxOf(2f, state.playbackSpeed)
     val playback = rememberVideoPlayback(
@@ -450,6 +467,36 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         account.sessionStatus == AccountSessionStatus.LOGGED_IN && account.favorites.any { it.card.id == detail.id }
     } == true)
     val card = state.selectedCard ?: DramaCard(detail.id, detail.title, detail.cover, detail.episodes.size, detail.summary)
+    // 收藏数：详情接口计数 + 本次点击星标后的本地增减。首次点击时记下基准，云端收藏异步回填不会误加。
+    var favoriteBaseline by remember(detail.id) { mutableStateOf<Boolean?>(null) }
+    val favoriteDelta = favoriteBaseline?.let { baseline ->
+        when {
+            anyFavorite == baseline -> 0L
+            anyFavorite -> 1L
+            else -> -1L
+        }
+    } ?: 0L
+    val displayedFavorites = (detail.favorites + favoriteDelta).coerceAtLeast(0L)
+    val favoriteCountText = SeriesReviewFormat.compactWan(displayedFavorites)
+    val toggleFavorite: () -> Unit = {
+        if (favoriteBaseline == null) favoriteBaseline = anyFavorite
+        model.toggleFavorite(card)
+    }
+    // 播完最后一集时，若相关作品里有待上线的下一季，直接在播放器里给出预约入口。
+    // 预约状态、云端/本机分流与详情页「相关作品」用的是同一套 AccountRepository 状态。
+    val nextSeason = remember(state.related) { RelatedWorks.nextSeason(state.related) }
+    val reservationState = accountModel?.reservationState?.collectAsStateWithLifecycle()?.value
+    val showNextSeasonReserve = shouldOfferNextSeasonReservation(
+        upcoming = nextSeason?.upcoming == true,
+        hasAccount = accountModel != null && reservationState != null,
+        ended = playback.ended,
+        atLastEpisode = selected == detail.episodes.lastIndex && activeVideo != null,
+        hasError = state.playbackError != null,
+        preparing = state.preparing,
+        sheetOpen = sheetOpen,
+        inPip = inPip,
+        touchLocked = touchLocked,
+    )
     // Both option lists open directly above the corresponding button.
     var playerOrigin by remember { mutableStateOf(Offset.Zero) }
     var pagerHeightPx by remember { mutableIntStateOf(0) }
@@ -461,6 +508,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 val start = when (kind) {
                     LandscapeGestureKind.BRIGHTNESS -> brightnessController.readLevel()
                     LandscapeGestureKind.VOLUME -> volumeController.readLevel()
+                    LandscapeGestureKind.SWITCH_EPISODE -> return@vertical false
                     LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
                 }
                 verticalGestureStart = start
@@ -479,6 +527,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 val applied = when (kind) {
                     LandscapeGestureKind.BRIGHTNESS -> brightnessController.applyLevel(next)
                     LandscapeGestureKind.VOLUME -> volumeController.applyLevel(next)
+                    LandscapeGestureKind.SWITCH_EPISODE -> return@vertical false
                     LandscapeGestureKind.HORIZONTAL_SEEK -> return@vertical false
                 }
                 gestureHud = kind to applied
@@ -539,7 +588,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
         VerticalPager(state = pager, modifier = Modifier.fillMaxSize().testTag("episode_pager"),
             key = { detail.episodes[it].id }, beyondViewportPageCount = 1,
             userScrollEnabled = active && scrollSyncing == null && !sheetOpen && !seeking &&
-                !landscape && !inPip) { page ->
+                (!landscape || state.playerGestures.verticalEpisodeSwitchEnabled) && !inPip) { page ->
             val isVideoPage = page == videoPage
             Box(Modifier.fillMaxSize().then(if (isVideoPage) Modifier else Modifier.background(Color.Black))
                 .testTag("episode_page_$page"), Alignment.Center) {
@@ -616,7 +665,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             if (state.preparing && !touchLocked) TextButton(onClick = model::closePlayer) { Text("返回详情", color = Color.White.copy(alpha = .75f)) }
                         }
                     }
-                    activeVideo != null && playback.player != null && (!playback.playWhenReady || playback.ended) -> {
+                    activeVideo != null && playback.player != null && (!playback.playWhenReady || playback.ended) && !showNextSeasonReserve -> {
                         IconButton(onClick = togglePlayback, modifier = Modifier.size(76.dp).testTag("player_resume")
                             .semantics { contentDescription = if (playback.ended) "重新播放" else "继续播放" }) {
                             Surface(color = Color.Black.copy(alpha = .35f), shape = CircleShape) {
@@ -626,6 +675,15 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                             }
                         }
                     }
+                }
+                // 播完最后一集：下一季尚未上线时，用预约卡片替换居中的「重新播放」按钮。
+                if (showNextSeasonReserve && nextSeason != null && accountModel != null) {
+                    NextSeasonReservationCard(
+                        work = nextSeason,
+                        accountModel = accountModel,
+                        onReplay = togglePlayback,
+                        modifier = Modifier.padding(horizontal = 24.dp).testTag("next_season_reserve"),
+                    )
                 }
             }
         }
@@ -666,7 +724,9 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 onTitle = if (landscape) ({ showInfo = true }) else null,
                 // Full screen has no title row above the seek bar, so 收藏 moves up here, as on iOS.
                 favorite = anyFavorite,
-                onFavorites = if (landscape) ({ if (!favoriteBusy) model.toggleFavorite(card) }) else null,
+                favoriteCount = favoriteCountText,
+                favoriteBusy = favoriteBusy,
+                onFavorites = if (landscape) ({ if (!favoriteBusy) toggleFavorite() }) else null,
                 onPictureInPicture = if (pip.supported && activeVideo != null) {
                     { if (!pip.enter()) Toast.makeText(context, "系统未允许小窗播放，可在系统设置中为本应用开启画中画", Toast.LENGTH_LONG).show() }
                 } else null,
@@ -708,12 +768,21 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (!state.offlinePlayback) qualityButton()
-                    TextButton(onClick = { model.toggleFavorite(card) }, enabled = !favoriteBusy, modifier = Modifier.testTag("player_favorite_options")
-                        .semantics { contentDescription = if (anyFavorite) "取消收藏" else "收藏" }) {
+                    TextButton(onClick = toggleFavorite, enabled = !favoriteBusy, modifier = Modifier.testTag("player_favorite_options")
+                        .semantics { contentDescription = (if (anyFavorite) "取消收藏" else "收藏") + "，当前收藏数 $displayedFavorites" }) {
                         Icon(if (anyFavorite) AppIcons.StarFilled else AppIcons.Star, null,
                             tint = if (anyFavorite) Orange else Color.White, modifier = Modifier.size(24.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (anyFavorite) "已收藏" else "收藏", color = Color.White, fontSize = 12.sp, maxLines = 1)
+                        // 只显示收藏数量，不再显示「收藏 / 已收藏」文字；收藏状态由星标颜色与无障碍描述表达。
+                        if (favoriteCountText.isNotEmpty()) {
+                            Spacer(Modifier.width(4.dp))
+                            Text(favoriteCountText, color = Color.White.copy(alpha = .78f), fontSize = 12.sp, maxLines = 1,
+                                modifier = Modifier.testTag("player_favorite_count"))
+                        }
+                        // 星标已立即切换；小圆环表示云端仍在确认。
+                        if (favoriteBusy) {
+                            Spacer(Modifier.width(4.dp))
+                            CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = Color.White.copy(alpha = .8f))
+                        }
                     }
                 }
             }
@@ -770,6 +839,7 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
                         color = Color.White, fontSize = 13.sp,
                         fontWeight = FontWeight.Medium)
                 }
+                PlayerDownloadButton(downloadState = selectedDownloadState, onClick = { showDownload = true })
                 if (landscape) IconButton(onClick = { activity?.requestPlayerFullScreen(false) },
                     modifier = Modifier.testTag("player_exit_full_screen").semantics { contentDescription = "退出全屏" }) {
                     Icon(AppIcons.FullscreenExit, null, tint = Color.White, modifier = Modifier.size(26.dp))
@@ -858,6 +928,39 @@ private fun EpisodePager(state: HongguoUiState, model: HongguoViewModel, detail:
             }
         }
     }
+
+    // 播放中离线缓存：竖屏和横屏都从底部弹出选集面板，默认勾上正在看的这一集，不打断当前播放。
+    if (showDownload) {
+        DownloadEpisodePicker(
+            detail = detail,
+            quality = state.playbackQuality,
+            manager = model.downloadManager,
+            currentEpisodeIndex = selected,
+            initialSelectedIds = listOf(selectedEpisodeId),
+            onOpenManager = {
+                showDownload = false
+                model.openDownloadsFromPicker()
+            },
+            onDismiss = { showDownload = false },
+        )
+    }
+}
+
+/** 播放页底栏/顶栏的离线缓存入口：显示当前集是否已经缓存或正在缓存。 */
+@Composable
+private fun PlayerDownloadButton(downloadState: DownloadState?, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val label = when (downloadState) {
+        DownloadState.COMPLETED -> "已缓存"
+        DownloadState.DOWNLOADING, DownloadState.QUEUED -> "缓存中"
+        else -> "下载"
+    }
+    TextButton(onClick = onClick, modifier = modifier.testTag("player_download")
+        .semantics { contentDescription = "离线下载，当前集$label" }) {
+        Icon(if (downloadState == DownloadState.COMPLETED) AppIcons.DownloadDone else AppIcons.Download, null,
+            tint = if (downloadState == DownloadState.COMPLETED) Orange else Color.White, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
 }
 
 /** Full screen 剧集详情: cover, title, episode count and the story, with a way on to 选集. */
@@ -928,6 +1031,10 @@ internal fun PlayerTopBar(
     onPictureInPicture: (() -> Unit)? = null,
     /** Whether the drama is in either favorites list; drives the star shown with [onFavorites]. */
     favorite: Boolean = false,
+    /** 当前收藏数（已按 万/亿 缩写）; shown beside the star so the favorite button carries the count. */
+    favoriteCount: String = "",
+    /** 收藏写入仍在云端确认中：星标已按点击意图切换，这里只多画一个小圆环。 */
+    favoriteBusy: Boolean = false,
     /** 收藏选项; only full screen passes it, portrait keeps 收藏 beside the title above the seek bar. */
     onFavorites: (() -> Unit)? = null,
     /** Opens the drama's detail page from [title]; only the title's words and chevron respond. */
@@ -969,10 +1076,23 @@ internal fun PlayerTopBar(
                 modifier = Modifier.testTag("player_pip").semantics { contentDescription = "小窗播放" }) {
                 Icon(AppIcons.PictureInPicture, null, tint = Color.White, modifier = Modifier.size(23.dp))
             }
-            if (onFavorites != null) IconButton(onClick = onFavorites,
-                modifier = Modifier.testTag("player_favorite_options").semantics { contentDescription = if (favorite) "取消收藏" else "收藏" }) {
+            if (onFavorites != null) TextButton(onClick = onFavorites,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.testTag("player_favorite_options").semantics {
+                    contentDescription = (if (favorite) "取消收藏" else "收藏") +
+                        if (favoriteCount.isNotEmpty()) "，当前收藏数 $favoriteCount" else ""
+                }) {
                 Icon(if (favorite) AppIcons.StarFilled else AppIcons.Star, null,
                     tint = if (favorite) Orange else Color.White, modifier = Modifier.size(24.dp))
+                if (favoriteCount.isNotEmpty()) {
+                    Spacer(Modifier.width(3.dp))
+                    Text(favoriteCount, color = Color.White, fontSize = 12.sp, maxLines = 1, softWrap = false,
+                        modifier = Modifier.testTag("player_favorite_count"))
+                }
+                if (favoriteBusy) {
+                    Spacer(Modifier.width(4.dp))
+                    CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = Color.White.copy(alpha = .8f))
+                }
             }
             Box(Modifier.testTag("player_chapters")) {
                 TextButton(onClick = onShowEpisodes, modifier = Modifier.testTag("player_episode_picker")) {
@@ -1055,6 +1175,190 @@ private fun PlayerLockButton(locked: Boolean, modifier: Modifier, onClick: () ->
             Icon(if (locked) AppIcons.Lock else AppIcons.LockOpen, null, Modifier.size(21.dp))
             Text(label, fontSize = 12.sp)
         }
+    }
+}
+
+/**
+ * 播放器内「预约下一季」卡片的显示条件：必须播完最后一集、下一季待上线、账号状态可用，
+ * 并且不在加载、出错、弹层、小窗或锁屏状态里。
+ */
+internal fun shouldOfferNextSeasonReservation(
+    upcoming: Boolean,
+    hasAccount: Boolean,
+    ended: Boolean,
+    atLastEpisode: Boolean,
+    hasError: Boolean,
+    preparing: Boolean,
+    sheetOpen: Boolean,
+    inPip: Boolean,
+    touchLocked: Boolean,
+): Boolean = upcoming && hasAccount && ended && atLastEpisode && !hasError && !preparing &&
+    !sheetOpen && !inPip && !touchLocked
+
+/**
+ * 播完最后一集后，若下一季尚未上线，在播放器里直接提供「预约下一季」。
+ * 已登录走红果账号预约（与详情页同一个确认弹窗与结果弹窗），游客走本机预约。
+ */
+@Composable
+private fun NextSeasonReservationCard(
+    work: RelatedWork,
+    accountModel: AccountViewModel,
+    onReplay: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val account by accountModel.reservationState.collectAsStateWithLifecycle()
+    val owner = accountModel.ownerKey
+    val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN
+    val localReserved = work.series.id in account.localReservationIds
+    val cloudReserved = !localReserved && account.reservations.any { it.card.id.removePrefix("reservation:") == work.series.id }
+    val reserved = localReserved || cloudReserved
+    val busy = work.series.id in account.reservationBusyIds
+    var cloudConfirmation by remember(work.series.id, owner) { mutableStateOf(false) }
+    var localConfirmation by remember(work.series.id) { mutableStateOf(false) }
+    var cancelLocalTarget by remember(work.series.id) { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier.widthIn(max = 380.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xE817191F),
+        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 16.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(AppIcons.Bookmark, null, tint = Orange, modifier = Modifier.size(24.dp))
+            Text("已播完最后一集", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = work.series.title + " · " + work.season.ifBlank { "下一季" } +
+                    work.releaseText.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty(),
+                color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp, lineHeight = 19.sp,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Surface(
+                onClick = {
+                    when {
+                        localReserved -> cancelLocalTarget = true
+                        cloudReserved -> Unit
+                        signedIn -> cloudConfirmation = true
+                        else -> localConfirmation = true
+                    }
+                },
+                enabled = !busy && !cloudReserved,
+                shape = CircleShape,
+                color = when {
+                    reserved -> Color(0xCC2A2D36)
+                    busy -> Orange.copy(alpha = 0.78f)
+                    else -> Orange
+                },
+                contentColor = if (reserved) Color.White.copy(alpha = 0.9f) else OnOrange,
+                modifier = Modifier.padding(top = 4.dp).fillMaxWidth().height(46.dp).testTag("next_season_reserve_button"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (!busy) {
+                        Icon(
+                            imageVector = if (reserved) AppIcons.Check else AppIcons.Bookmark,
+                            contentDescription = null,
+                            tint = if (reserved) Color.White.copy(alpha = 0.9f) else OnOrange,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = when {
+                            reserved -> "已预约下一季"
+                            busy -> "预约中…"
+                            else -> "预约下一季"
+                        },
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                }
+            }
+            if (reserved) {
+                Text(
+                    text = if (localReserved) "已保存到本机，上线后可在「我的 → 本机预约」查看" else "已加入红果账号的预约列表",
+                    color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp, textAlign = TextAlign.Center,
+                )
+            }
+            TextButton(onClick = onReplay, modifier = Modifier.testTag("next_season_replay")) {
+                Text("重新播放", color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp)
+            }
+        }
+    }
+
+    if (cloudConfirmation) {
+        AlertDialog(
+            onDismissRequest = { cloudConfirmation = false },
+            title = { Text("预约下一季？") },
+            text = {
+                Text(
+                    "将在红果账号中预约《${work.series.title}》" +
+                        work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
+                        "，上线后可在账号的预约列表查看。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { cloudConfirmation = false; accountModel.reserve(work, expectedOwner = owner) },
+                    modifier = Modifier.testTag("next_season_reserve_confirm"),
+                ) { Text("预约") }
+            },
+            dismissButton = { TextButton(onClick = { cloudConfirmation = false }) { Text("取消") } },
+        )
+    }
+
+    if (localConfirmation) {
+        AlertDialog(
+            onDismissRequest = { localConfirmation = false },
+            title = { Text("预约下一季？") },
+            text = {
+                Text(
+                    "将在本机预约《${work.series.title}》" +
+                        work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
+                        "，无需登录；上线后可在「我的 → 本机预约」查看。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        localConfirmation = false
+                        val saved = accountModel.reserveLocal(work.toCard(), work.releaseText)
+                        if (saved) {
+                            Toast.makeText(context, "已在本机预约《${work.series.title}》", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "本机预约保存失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("next_season_local_reserve_confirm"),
+                ) { Text("预约") }
+            },
+            dismissButton = { TextButton(onClick = { localConfirmation = false }) { Text("取消") } },
+        )
+    }
+
+    if (cancelLocalTarget) {
+        AlertDialog(
+            onDismissRequest = { cancelLocalTarget = false },
+            title = { Text("取消预约？") },
+            text = { Text("将取消本机预约《${work.series.title}》，之后可重新预约。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cancelLocalTarget = false
+                        accountModel.cancelLocalReservation(work.series.id)
+                        Toast.makeText(context, "已取消本机预约", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("next_season_local_cancel_confirm"),
+                ) { Text("取消预约") }
+            },
+            dismissButton = { TextButton(onClick = { cancelLocalTarget = false }) { Text("保留") } },
+        )
     }
 }
 

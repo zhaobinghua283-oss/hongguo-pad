@@ -94,7 +94,9 @@ data class CloudReservation(val series: Series,val online: Boolean,val publishAt
 class CloudAccountClient internal constructor(http: OkHttpClient, private val apiBase: HttpUrl, private val registrationUrl: HttpUrl, private val websiteBase: HttpUrl = apiBase) {
     constructor(http: OkHttpClient) : this(http, "https://api5-normal-sinfonlinea.fqnovel.com".toHttpUrl(), DeviceRegister.url().toHttpUrl(), WebLogin.BASE.toHttpUrl())
     private val transport = ProtocolTransport(http)
-    private val registrationDevice = VendorConstants.device.toMutableMap().apply {
+
+    /** A fresh anonymous app device identity per registration, labelled with this phone's real hardware. */
+    private fun newRegistrationDevice(): Map<String, String> = VendorConstants.registrationDevice().toMutableMap().apply {
         put("cdid", java.util.UUID.randomUUID().toString())
         put("openudid", java.util.UUID.randomUUID().toString().replace("-", "").take(16))
         put("clientudid", java.util.UUID.randomUUID().toString())
@@ -102,7 +104,7 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
     }.toMap()
     fun cancelAll() = transport.cancelAll()
 
-    /** Reuse a persisted registered identity; never rotate an authenticated account's device. */
+    /** Reuse a persisted registered identity; rotation is an explicit recovery step, never automatic here. */
     fun prepareCredentials(web: AccountCredentials): AccountCredentials = verifyAccountStage(AccountVerificationStage.DEVICE) {
         checkCookie(web.cookie)
         if (validIdentifier(web.deviceId) && validIdentifier(web.installId)) return@verifyAccountStage web
@@ -110,7 +112,16 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         web.copy(deviceId = registered.deviceId, installId = registered.installId, device = registered.device,
             appDeviceCookie = normalizeAppDeviceCookie(registered.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }))
     }
+
+    /** Registers a brand-new anonymous app device for an already signed-in account (risk-control recovery). */
+    fun rotateDevice(credentials: AccountCredentials): AccountCredentials = verifyAccountStage(AccountVerificationStage.DEVICE) {
+        checkCookie(credentials.cookie)
+        val registered = registerDevice() ?: throw AccountProtocolException("账号设备初始化失败，请稍后重试")
+        credentials.copy(deviceId = registered.deviceId, installId = registered.installId, device = registered.device,
+            appDeviceCookie = normalizeAppDeviceCookie(registered.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }))
+    }
     fun registerDevice(): DeviceRegister.Registered? {
+        val registrationDevice = newRegistrationDevice()
         val body=DeviceRegister.payload(registrationDevice)
         val request=Request.Builder().url(registrationUrl)
         DeviceRegister.headers(body,registrationDevice).forEach { (k,v) -> request.header(k,v) }
@@ -137,7 +148,7 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
         val wireBody=if(gzip && body!=null) java.io.ByteArrayOutputStream().apply {
             java.util.zip.GZIPOutputStream(this).use { it.write(body) }
         }.toByteArray() else body
-        val signed=Signer(device=device).sign(apiBase.resolve(path)!!.toString(),device+params,wireBody)
+        val signed=Signer(device=device).sign(apiBase.resolve(path)!!.toString(),VendorConstants.queryDevice(device)+params,wireBody)
         val request=Request.Builder().url(signed.url).header("Cookie",appRequestCookie(credentials))
         signed.headers.forEach { (k,v)->request.header(k,v) }
         if(wireBody!=null) request.post(wireBody.toRequestBody("application/json; charset=utf-8".toMediaType()).oneShot())
@@ -307,9 +318,10 @@ class CloudAccountClient internal constructor(http: OkHttpClient, private val ap
             .put("modify_time",System.currentTimeMillis()).put("video_shelf_operate_type",if(add) 0 else 1)
         if(!add) entry.put("group_name","")
         val body=JSONObject().put("is_cancelled",false).put("update_bookshelf_video_list",JSONArray().put(entry))
-        if(add) body.put("shark_extra",JSONObject().put("enter_from","MainFragmentActivity")
-            .put("previous_page","").put("page_list","MainFragmentActivity").put("is_active_behavior","true").put("inactive_type","0"))
-        json(credentials,"/reading/bookapi/bookshelf/video/update/v1/",body=body.toString().toByteArray())
+        if(add) body.put("shark_extra",JSONObject().put("enter_from","MainActivity")
+            .put("previous_page","").put("page_list","MainActivity").put("is_active_behavior","true").put("inactive_type","0"))
+        // 2026-12 上游改为 gzip 写入（路径 update/v、MainActivity 来源）；旧接口会返回成功但不改收藏。
+        json(credentials,"/reading/bookapi/bookshelf/video/update/v",body=body.toString().toByteArray(),gzip=true)
     }
     /** Protocol reference: charlie901208/HGTV feat/phone-login, accountReserves.
      * Keep the two upstream categories separate; an unpublished series is never playable.

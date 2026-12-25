@@ -197,7 +197,7 @@ class DramaRepository {
                     override fun isCancelled(): Boolean = Thread.currentThread().isInterrupted || (opening && !context.isActive)
                 }
                 listener.update("resolving", 0, -1)
-                val track = AppSource.fetch(episode.id, quality, seriesId)
+                val track = fetchTrackWithConfigRefresh(episode, quality, seriesId)
                 context.ensureActive()
                 val qualityLabel = track.definition.orEmpty().takeUnless { it == "?" }.orEmpty()
                 track.publicDurationSeconds?.let { duration ->
@@ -259,12 +259,27 @@ class DramaRepository {
             }
             if (Stream.copyCachedForDownload(episode.id, quality, null, target.toPath(), listener)) return@runInterruptible
             listener.update("resolving", 0, -1)
-            val track = AppSource.fetch(episode.id, quality, seriesId)
+            val track = fetchTrackWithConfigRefresh(episode, quality, seriesId)
             context.ensureActive()
             if (track.publicDurationSeconds == null ||
                 !Stream.copyCachedForDownload(episode.id, quality, track.publicDurationSeconds, target.toPath(), listener)) {
                 Stream.prepareForDownload(track, target.toPath(), listener)
             }
+        }
+    }
+
+    /**
+     * 取流失败时尝试远程热更新取流配置：只有拿到新配置才重试一次，避免用同一份配置反复打点。
+     * 取消类异常不触发刷新。
+     */
+    private fun fetchTrackWithConfigRefresh(episode: Episode, quality: String, seriesId: String): Stream.VideoTrack {
+        return try {
+            AppSource.fetch(episode.id, quality, seriesId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!PlaybackConfigManager.refreshBlockingForRetry()) throw error
+            AppSource.fetch(episode.id, quality, seriesId)
         }
     }
 }

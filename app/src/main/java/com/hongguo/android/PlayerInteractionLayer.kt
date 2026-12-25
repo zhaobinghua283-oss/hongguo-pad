@@ -105,8 +105,9 @@ internal fun Modifier.playerPinch(enabled: Boolean, onDecided: (Boolean) -> Unit
  * Taps report where they landed as a fraction of the width. With [onDoubleTap] set, a single tap waits out the
  * double-tap timeout before it fires.
  * A deliberate sideways swipe seeks without first holding. Once a long press starts 2×, movement belongs to
- * that hold until release and cannot become a seek or a landscape adjustment. Vertical portrait swipes still
- * belong to the episode pager; landscape swipes continue to follow the user's gesture settings.
+ * that hold until release and cannot become a seek or a landscape adjustment. Vertical swipes belong to the
+ * episode pager in portrait, and in the landscape regions configured as 切换剧集; other landscape regions follow
+ * the user's gesture settings.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -227,6 +228,7 @@ internal fun PlayerInteractionLayer(
                         val phase = if (commit) LandscapeDragPhase.END else LandscapeDragPhase.CANCEL
                         currentLandscapeVerticalDrag?.invoke(mode, phase, landscapeDy)
                     }
+                    LandscapeGestureKind.SWITCH_EPISODE -> Unit
                 }
                 landscapeDx = 0f
                 landscapeDy = 0f
@@ -243,7 +245,19 @@ internal fun PlayerInteractionLayer(
                     } else {
                         seekDragMayStart(down.position.y, size.height.toFloat(), currentEdges.top, currentEdges.bottom)
                     }
-                    if (!allowedToStart) return@awaitEachGesture
+                    if (!allowedToStart) {
+                        // With 切换剧集 enabled the pager is scrollable in landscape too; a drag that starts in a
+                        // system gesture band must not fall through to it as an episode swipe, so swallow it here.
+                        if (hasLandscapeGestures && currentLandscapeGestures?.verticalEpisodeSwitchEnabled == true) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                change.consume()
+                                if (!change.pressed) break
+                            }
+                        }
+                        return@awaitEachGesture
+                    }
                     // Leave room for a short sideways arc before a portrait episode swipe.
                     val seekSlop = maxOf(32.dp.toPx(), viewConfiguration.touchSlop * 4f)
                     var swipedSideways = false
@@ -282,6 +296,7 @@ internal fun PlayerInteractionLayer(
                                     landscapeDy += delta.y
                                     currentLandscapeVerticalDrag?.invoke(currentMode, LandscapeDragPhase.MOVE, landscapeDy)
                                 }
+                                LandscapeGestureKind.SWITCH_EPISODE -> Unit
                             }
                             continue
                         }
@@ -326,6 +341,11 @@ internal fun PlayerInteractionLayer(
                                             landscapeDismissed = true
                                             change.consume()
                                         }
+                                    }
+                                    LandscapeGestureKind.SWITCH_EPISODE -> {
+                                        // 上下滑切集：不消费、不标记 dismissed，退出本层手势，让外层的 VerticalPager
+                                        // 接管翻页（与竖屏同一条路径：拖动中暂停，停稳后由 model.playEpisode 换集）。
+                                        return@awaitEachGesture
                                     }
                                     null -> {
                                         landscapeDismissed = true

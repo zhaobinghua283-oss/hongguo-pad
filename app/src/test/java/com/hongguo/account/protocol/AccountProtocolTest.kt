@@ -139,7 +139,9 @@ class AccountProtocolTest {
         val first = client.prepareCredentials(AccountCredentials("sessionid=offline-test"))
         val second = client.prepareCredentials(AccountCredentials("sessionid=offline-test"))
         assertEquals("9999999999999999999", first.deviceId)
-        assertEquals(first.device, second.device)
+        // Each registration gets a fresh anonymous identity so a risk-control refusal can be recovered by rotating.
+        assertFalse(first.device.getValue("cdid") == second.device.getValue("cdid"))
+        assertEquals(first.device.getValue("device_type"), second.device.getValue("device_type"))
         assertTrue(first.device.getValue("cdid").isNotBlank())
         assertTrue(first.device.getValue("clientudid").isNotBlank())
         repeat(2) {

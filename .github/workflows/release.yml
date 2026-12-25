@@ -1,0 +1,205 @@
+name: 云端发版（手机可触发）
+
+# 用途：不用电脑，在手机 GitHub App / 网页上点「Run workflow」即可
+#  1) 在 GitHub 云端跑单测并构建 Release APK；
+#  2) 用仓库 Secrets 里的签名密钥签名（与旧版同一证书，可直接覆盖安装）；
+#  3) 校验包名/版本/证书指纹，生成 update.json；
+#  4) 创建 GitHub Release（APK + update.json + 源码包）。
+# 首次需在仓库 Settings → Secrets and variables → Actions 配置：
+#   KEYSTORE_BASE64（keystore/hongguo-pad.jks 的 base64）
+#   KEYSTORE_PASSWORD、KEY_PASSWORD（签名密码）
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "版本号：只填数字，如 1.3.1（自动生成 1.3.1-pad / tag v1.3.1 / hongguo-pad-1.3.1.apk）"
+        required: true
+        type: string
+      notes:
+        description: "更新说明（一句话，显示在 App 更新弹窗；可留空）"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "只构建验证、不发布 Release（勾选后不会产生新版）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cloud-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v4
+
+      - name: 校验版本号并计算 versionCode
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          V="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
+          if ! printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::版本号格式应为 X.Y.Z（例如 1.3.1），收到：$V"
+            exit 1
+          fi
+          TAG="v$V"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release $TAG 已存在，不能重复发布；请换一个更大的版本号。"
+            exit 1
+          fi
+          LATEST_JSON="$(curl -fsSL --retry 3 --max-time 30 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json")"
+          LATEST_CODE="$(printf '%s' "$LATEST_JSON" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["versionCode"]))')"
+          CODE=$((LATEST_CODE + 1))
+          {
+            echo "version=$V"
+            echo "version_name=$V-pad"
+            echo "tag=$TAG"
+            echo "version_code=$CODE"
+            echo "dry_run=$INPUT_DRY_RUN"
+          } >> "$GITHUB_OUTPUT"
+          echo "将构建：$V-pad（versionCode $CODE，当前最新 $LATEST_CODE）"
+          printf '%s' "$INPUT_NOTES" > /tmp/input-notes.txt
+
+      - name: 安装 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: 安装 Android SDK 组件
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+
+      - name: 还原签名密钥
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then echo "::error::缺少仓库 Secret KEYSTORE_BASE64"; exit 1; fi
+          mkdir -p keystore
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > keystore/hongguo-pad.jks
+          chmod +x gradlew
+          ls -l keystore/hongguo-pad.jks
+
+      - name: 单元测试 + 构建 Release APK
+        env:
+          ORG_GRADLE_PROJECT_hongguoStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_hongguoKeyPassword: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest :app:assembleRelease \
+            -PappVersionCode="$VERSION_CODE" -PappVersionName="$VERSION_NAME" \
+            --no-daemon --console=plain
+
+      - name: 校验签名、版本并生成发布资产
+        id: assets
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          ls -l "$APK"
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          "$BT/apksigner" verify --print-certs "$APK" | tee /tmp/certs.txt
+          grep -qi "8c11f6d7a664b8cc4016f84c2fe8065c28b4b9e6ca032f9bba6e81437c24b717" /tmp/certs.txt || { echo "::error::签名证书指纹不是 Hongguo Pad，停止发布"; exit 1; }
+          "$BT/aapt2" dump badging "$APK" > /tmp/badging.txt
+          grep -q "package: name='com.hongguo.pad' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" /tmp/badging.txt || { echo "::error::APK 包名/版本与预期不符"; head -2 /tmp/badging.txt; exit 1; }
+          mkdir -p dist
+          cp "$APK" "dist/hongguo-pad-$VERSION.apk"
+          git archive --format=zip --prefix="hongguo-pad-$VERSION/" -o "dist/hongguo-pad-$VERSION-source.zip" HEAD
+          python3 - <<'PY'
+          import datetime, hashlib, json, os
+          v = os.environ["VERSION"]
+          vn = os.environ["VERSION_NAME"]
+          code = int(os.environ["VERSION_CODE"])
+          tag = os.environ["TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          apk = f"dist/hongguo-pad-{v}.apk"
+          data = open(apk, "rb").read()
+          sha = hashlib.sha256(data).hexdigest()
+          notes_in = open("/tmp/input-notes.txt", encoding="utf-8").read().strip()
+          notes = f"### {vn}\n" + (notes_in if notes_in else "常规更新。")
+          manifest = {
+              "schemaVersion": 1,
+              "applicationId": "com.hongguo.pad",
+              "versionCode": code,
+              "versionName": vn,
+              "apkUrl": f"https://github.com/{repo}/releases/download/{tag}/hongguo-pad-{v}.apk",
+              "sha256": sha,
+              "sizeBytes": len(data),
+              "minSdk": 26,
+              "notes": notes,
+              "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("dist/update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          body = f"""红果安卓版 {vn}（versionCode {code}）
+
+          {notes_in if notes_in else '常规更新。'}
+
+          ## 安装
+          - 安装包：`hongguo-pad-{v}.apk`（Android 8.0+，minSdk 26），可直接覆盖旧版安装（同一签名）。
+          - 应用内更新：我的 → 关于软件 → 检查更新（启动时也会自动检查）。
+          - 首次安装或首次更新时，按提示允许「安装未知应用」一次。
+
+          ## 校验
+          - APK SHA-256：`{sha}`
+          - 大小：{len(data)} 字节
+          - 签名证书 SHA-256：`8c11f6d7a664b8cc4016f84c2fe8065c28b4b9e6ca032f9bba6e81437c24b717`
+
+          ## 发布方式
+          - 由 GitHub Actions 云端构建并发布（Actions → 云端发版 → Run workflow）。
+          - 对应源码：tag `{tag}`；另附 `hongguo-pad-{v}-source.zip`。
+          """
+          with open("dist/release-notes.md", "w", encoding="utf-8") as f:
+              f.write(body)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+          ls -l dist
+
+      - name: 上传构建产物（仅 dry run）
+        if: steps.meta.outputs.dry_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hongguo-pad-${{ steps.meta.outputs.version }}-dryrun
+          path: dist/*
+          retention-days: 3
+
+      - name: 发布 GitHub Release（APK + update.json + 源码包）
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" dist/hongguo-pad-*.apk dist/update.json dist/hongguo-pad-*-source.zip \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "红果安卓版 $VERSION_NAME" --notes-file dist/release-notes.md
+          echo "已发布：https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"
+          curl -fsSL --retry 3 --max-time 30 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/update.json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("latest update.json ->", d["versionName"], d["versionCode"], d["sha256"])'
+
+      - name: 清理签名密钥
+        if: always()
+        run: rm -f keystore/hongguo-pad.jks

@@ -60,7 +60,7 @@ internal fun CloudLibraryContent(
     onOpenLibrary: (LibraryEntry) -> Unit,
     onSignIn: () -> Unit,
 ) {
-    val state by accountModel.state.collectAsStateWithLifecycle()
+    val state by accountModel.reservationState.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
     LaunchedEffect(owner, state.sessionStatus) {
         if (owner != null && state.sessionStatus == AccountSessionStatus.LOGGED_IN && !state.busy) accountModel.refresh()
@@ -86,7 +86,7 @@ internal fun CloudLibraryContent(
                     TextButton(onClick = onSignIn) { Text("账号管理", fontSize = 14.sp) }
                 }
             }
-            cloudLibraryItems(state, accountModel, onOpenLibrary, { removeTarget = it }, showTitle = false)
+            cloudLibraryItems(state, accountModel, onOpenLibrary, { removeTarget = it }, showTitle = false, onCancelLocal = { accountModel.cancelLocalReservation(it.card.id) })
         } else {
             item {
                 Column(
@@ -147,6 +147,7 @@ internal fun LazyListScope.cloudLibraryItems(
     showTitle: Boolean = true,
     showHeaderRefresh: Boolean = true,
     horizontalPadding: Dp = 0.dp,
+    onCancelLocal: ((LibraryEntry) -> Unit)? = null,
 ) {
     val selectedIndex = cloudLibrarySections.indexOfFirst { it.first == state.selectedSection }.coerceAtLeast(0)
     val selectedSection = cloudLibrarySections[selectedIndex].first
@@ -270,6 +271,8 @@ internal fun LazyListScope.cloudLibraryItems(
                     onRemove = { onRemove(entry) },
                     onResolve = { accountModel.resolveFavorite(entry.card.id) },
                     releaseText = state.reservationReleaseTexts[entry.card.id].orEmpty(),
+                    localReservation = entry.card.id in state.localReservationIds,
+                    onCancelLocal = onCancelLocal?.let { cancel -> { cancel(entry) } },
                 )
             }
             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -300,6 +303,8 @@ private fun AccountLibraryCell(
     onRemove: () -> Unit,
     onResolve: () -> Unit,
     releaseText: String = "",
+    localReservation: Boolean = false,
+    onCancelLocal: (() -> Unit)? = null,
 ) {
     val epBadge = if (entry.card.episodeCount > 0) "全 ${entry.card.episodeCount} 集" else null
     val reservationCaption = if (section == AccountSection.RESERVATIONS) {
@@ -398,6 +403,77 @@ private fun AccountLibraryCell(
                         .testTag("account_favorite_remove_${entry.card.id}"),
                 )
             }
+        }
+        if (section == AccountSection.RESERVATIONS && localReservation && onCancelLocal != null) {
+            Text(
+                text = "取消预约",
+                color = Muted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clickable(role = Role.Button, onClick = onCancelLocal)
+                    .padding(vertical = 2.dp)
+                    .testTag("account_local_cancel_${entry.card.id}"),
+            )
+        }
+    }
+}
+
+/** Device-local reservations shown to guests (and website-only sessions) in 我的预约. */
+internal fun LazyListScope.localReservationShelf(
+    entries: List<LibraryEntry>,
+    releaseTexts: Map<String, String>,
+    onOpen: (LibraryEntry) -> Unit,
+    onCancel: (LibraryEntry) -> Unit,
+    horizontalPadding: Dp = 16.dp,
+) {
+    if (entries.isEmpty()) return
+    item(key = "local_reservation_header") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("本机预约", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+            Surface(shape = CircleShape, color = SoftOrange) {
+                Text(
+                    text = entries.size.toString(),
+                    color = AccentInk,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text("无需登录 · 保存在本机", color = Muted, fontSize = 11.sp)
+        }
+    }
+    items(entries.chunked(3), key = { row -> "local:" + row.first().card.id }) { row ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = horizontalPadding, end = horizontalPadding, bottom = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            row.forEach { entry ->
+                AccountLibraryCell(
+                    entry = entry,
+                    section = AccountSection.RESERVATIONS,
+                    canOpen = false,
+                    uncertain = false,
+                    favoriteBusy = false,
+                    modifier = Modifier.weight(1f),
+                    onOpen = { onOpen(entry) },
+                    onRemove = {},
+                    onResolve = {},
+                    releaseText = releaseTexts[entry.card.id].orEmpty(),
+                    localReservation = true,
+                    onCancelLocal = { onCancel(entry) },
+                )
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
 }

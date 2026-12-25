@@ -1,4 +1,4 @@
-﻿package com.hongguo.android
+package com.hongguo.android
 
 import com.hongguo.api.util.Json
 import kotlinx.coroutines.runBlocking
@@ -226,6 +226,24 @@ class UpdateHttpTest {
         }
     }
 
+    @Test fun proxyCanRedirectToItsOwnWrappedSignedGithubAsset() = runBlocking {
+        // gh-proxy answers the manifest request with 302 to a mirror-wrapped signed asset URL.
+        val primary = "https://gh-proxy.com/$manifestUrl"
+        val wrapped = "https://gh-proxy.com/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json?sp=r&sv=2018-11-09&sig=synthetic-test-value"
+        val connections = listOf(FakeHttps(primary, 302, location = wrapped), FakeHttps(wrapped, 200, manifest))
+        val seen = mutableListOf<URI>()
+        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }
+            .check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY)
+        assertEquals(3L, update.versionCode)
+        assertEquals(listOf("gh-proxy.com", "gh-proxy.com"), seen.map { it.host })
+        assertEquals("/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json", seen[1].rawPath)
+        assertEquals("sp=r&sv=2018-11-09&sig=synthetic-test-value", seen[1].rawQuery)
+        connections.forEach {
+            assertNull(it.getRequestProperty("Authorization"))
+            assertNull(it.getRequestProperty("Cookie"))
+        }
+    }
+
     @Test fun coroutineCancellationWithClearedThreadFlagNeverFallsBack() = runBlocking {
         withTimeout(5_000) {
             val entered = CompletableDeferred<Unit>()
@@ -264,4 +282,3 @@ class UpdateHttpTest {
     }
 
 }
-

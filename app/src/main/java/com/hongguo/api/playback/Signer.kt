@@ -389,7 +389,8 @@ internal class Signer(
     private fun medusaV5(url: String, body: ByteArray?, ts: Int, who: Map<String, String>): String {
         val query = sm3(url.substringAfter('?').toByteArray(Charsets.UTF_8))
         val f13 = hashF13(query, body?.let { digest("MD5", it) } ?: ByteArray(16), ts)
-        val flags = hex("4480000000000000")
+        // 7.4.7.32 起外层负载的 envelope flag 为全零（旧 4480000000000000 对新注册匿名设备回 HTTP 200/0B）。
+        val flags = ByteArray(8)
         val version = who.getValue("version_name")
         val did = who.getValue("device_id")
         val devType = who.getValue("device_type")
@@ -404,7 +405,7 @@ internal class Signer(
             f(14, 4, "sint"),
             f(16, 0f, "float"), f(17, 0f, "float"), f(18, 0f, "float"),
             f(19, 0f, "float"), f(20, 0f, "float"), f(21, 0f, "float"),
-            f(22, who.getValue("os_version")), f(23, 41, "sint"), f(24, (who["os_api"] ?: AndroidPlaybackProfile.OS_API.toString()).toInt(), "sint"),
+            f(22, who.getValue("os_version")), f(23, 41, "sint"), f(24, (who["os_api"] ?: "36").toIntOrNull() ?: 36, "sint"),
             f(25, processStarted, "sint"), f(26, processStarted, "sint"),
             f(27, processStarted, "sint"), f(28, nowMs, "sint"),
             f(29, -1, "sint"), f(30, devType), f(31, brand), f(32, devType),
@@ -428,7 +429,7 @@ internal class Signer(
             f(7, version), f(8, "v04.10.03-ml-android"), f(9, 0x040a0300, "sint"),
             f(10, flags), f(12, ts, "sint"), f(13, f13), f(14, query.copyOf(6)),
             f(15, nested), f(16, secToken),
-            f(17, ts, "sint"), f(20, "none"), f(21, 312, "sint"), f(23, env),
+            f(17, ts, "sint"), f(20, "none"), f(21, V5Constants.field21, "sint"), f(23, env),
             f(24, """{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}"""),
         )
         val nonce = rand()

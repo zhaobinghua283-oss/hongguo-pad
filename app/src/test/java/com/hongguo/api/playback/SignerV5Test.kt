@@ -49,4 +49,23 @@ class SignerV5Test {
             assertNotEquals(signer.medusa(request.url, body, ts, first + ("device_id" to "789")), request.headers["x-medusa"])
         }
     }
+
+    /** 2026-12-24 7.4.7.32 播放信封：全零 flag + field21=369，对齐 hongguoTV 2939785 的实测向量。 */
+    @Test fun matchesVerifiedPlaybackWireContractWithSyntheticIdentity() {
+        val fixture = org.json.JSONObject(javaClass.getResource("/signing-v5-playback-envelope.json")!!.readText())
+        val values = fixture.getJSONObject("identity")
+        val order = fixture.getJSONArray("queryOrder")
+        val identity = LinkedHashMap<String, String>()
+        for (i in 0 until order.length()) {
+            val key = order.getString(i)
+            identity[key] = values.getString(key)
+        }
+        val body = java.util.Base64.getDecoder().decode(fixture.getString("body"))
+        val signer = Signer({ 1800000000000 }, identity, { 0.5 }, "synthetic", mobileV5 = true)
+        val actual = signer.signPlayback("https://example.test/model", identity, body, 1800000000000)
+        assertEquals(fixture.getString("url"), actual.url)
+        val expected = fixture.getJSONObject("headers")
+        assertEquals(expected.keys().asSequence().toSet(), actual.headers.keys)
+        for (key in expected.keys()) assertEquals("header $key", expected.getString(key), actual.headers[key])
+    }
 }

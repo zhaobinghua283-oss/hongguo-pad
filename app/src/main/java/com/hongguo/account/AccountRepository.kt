@@ -54,6 +54,9 @@ internal interface AccountGateway {
     fun likes(credentials: AccountCredentials): List<CloudLike>
     fun stats(credentials: AccountCredentials): CloudStats
     fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean)
+    /** 风控拒绝后重新注册匿名设备身份；默认不支持，由真实网关实现。 */
+    fun rotateDevice(credentials: AccountCredentials): AccountCredentials =
+        throw AccountProtocolException("当前账号不支持更换设备身份")
     fun reserve(credentials: AccountCredentials, work: RelatedWork)
     fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int)
     /** 猜你喜欢；credentials 为 null 时请求匿名推荐流。 */
@@ -84,6 +87,7 @@ private class LiveAccountGateway : AccountGateway {
     override fun likes(credentials: AccountCredentials) = client.likes(credentials)
     override fun stats(credentials: AccountCredentials) = client.stats(credentials)
     override fun setFavorite(credentials: AccountCredentials, id: String, add: Boolean) = client.setFavorite(credentials, id, add)
+    override fun rotateDevice(credentials: AccountCredentials) = client.rotateDevice(credentials)
     override fun reserve(credentials: AccountCredentials, work: RelatedWork) = client.reserve(credentials, work)
     override fun upload(credentials: AccountCredentials, progress: CloudProgress, episodeCount: Int) = client.upload(credentials, progress, episodeCount)
     private val guess = GuessFeedClient(accountHttp())
@@ -132,6 +136,12 @@ class AccountRepository internal constructor(
     private var progressTaskId = 0L
     private var countdownJob: Job? = null
     private val favoriteJobs = mutableMapOf<String, Job>()
+    /**
+     * 乐观收藏：一次点击刚发出、云端尚未确认时，先让界面按用户的意图显示。
+     * 键为剧集 id；值为要显示成「已收藏」的条目，null 表示要显示成「未收藏」。
+     * 仅存在于内存：写请求结束（确认、失败或退出登录）后清除，界面回到云端/本机缓存的事实状态。
+     */
+    private val favoriteOverrides = mutableMapOf<String, LibraryEntry?>()
     private val lastUploaded = mutableMapOf<String, PendingProgress>()
     private var lastProgressUploadAt = 0L
 
@@ -190,10 +200,16 @@ class AccountRepository internal constructor(
     private fun cacheLocked() = disk.profile?.id?.let { disk.accounts[it] } ?: AccountCache()
     private fun showCacheLocked(state: AccountState = mutableState.value) {
         val c = cacheLocked()
-        mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = c.favorites, likes = c.likes,
+        mutableState.value = state.copy(profile = disk.profile, history = c.history, favorites = optimisticFavoritesLocked(c.favorites), likes = c.likes,
             reservations = c.reservations, reservationOnlineIds = c.reservationOnlineIds,
             reservationReleaseTexts = c.reservationReleaseTexts, syncEnabled = c.syncEnabled,
             favoriteUncertainIds = c.favoriteAttempts.keys, pendingProgressCount = c.pending.size, lastSyncAt = c.lastSyncAt)
+    }
+    private fun optimisticFavoritesLocked(base: List<LibraryEntry>): List<LibraryEntry> {
+        if (favoriteOverrides.isEmpty()) return base
+        val kept = base.filterNot { it.card.id in favoriteOverrides }
+        val added = favoriteOverrides.values.filterNotNull().sortedByDescending { it.updatedAt }
+        return added + kept
     }
     private fun saveLocked(next: AccountDisk): Boolean = try {
         persistence.save(next)
@@ -217,11 +233,13 @@ class AccountRepository internal constructor(
         progressJob = null; progressWriting = false; progressTaskId++
         favoriteRevision++
         favoriteJobs.values.forEach { it.cancel() }; favoriteJobs.clear()
+        favoriteOverrides.clear()
         activeLogin?.cancel(); activeLogin = null
         gateway.cancelAll()
         mutableState.value = mutableState.value.copy(busy = false, qrBytes = null, qrExpiresAt = 0, qrRemainingSeconds = 0,
             phoneStep = PhoneStep.IDLE, phoneMasked = "", favoriteBusyIds = emptySet(),
             reservationBusyIds = emptySet(), reservationResult = null)
+        showCacheLocked()
     }
 
     /** A canceled scan, verification or old player can never restore a superseded account. */
@@ -537,43 +555,62 @@ class AccountRepository internal constructor(
             if (card.id in cacheLocked().favoriteAttempts) { state { it.copy(message = "此收藏操作结果待核对，请先读取云端状态") }; return }
             g = generation; credentials = disk.credentials ?: return
             favoriteRevision++
+            // 先按点击意图立即显示（星标、收藏数、我的收藏同步变化），随后由云端写入 + 回读确认或回滚。
+            favoriteOverrides[card.id] = if (add) LibraryEntry(card = card, updatedAt = now()) else null
             mutableState.value = mutableState.value.copy(favoriteBusyIds = mutableState.value.favoriteBusyIds + card.id)
+            showCacheLocked()
         }
         favoriteJobs[card.id] = scope.launch(io) {
             var submitted = false
+            var creds = credentials
+            var rotated = false
             try {
-                val before = runInterruptible(io) { gateway.favorites(credentials) }.map(::favoriteEntry)
-                if (!current(g)) return@launch
-                if (!cacheChange(g) { it.copy(favorites = normalizeFavorites(before, it.favorites, card)) }) return@launch
-                if (before.any { it.card.id == card.id } == add) {
-                    state { it.copy(message = if (add) "已收藏" else "已取消收藏") }; return@launch
-                }
-                // Persist uncertainty before dispatch. Process death/cancel must not replay this write.
-                if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts + (card.id to FavoriteAttempt(add, now()))) }) return@launch
-                submitted = true
-                runInterruptible(io) { gateway.setFavorite(credentials, card.id, add) }
-                if (!current(g)) return@launch
-                val after = runInterruptible(io) { gateway.favorites(credentials) }.map(::favoriteEntry)
-                if (!current(g)) return@launch
-                if (after.any { it.card.id == card.id } == add) {
-                    cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }
-                    state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
-                } else {
-                    cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }
-                    state { it.copy(message = "云端未确认本次收藏变化，请核对后再决定；不会自动重试") }
+                while (true) {
+                    try {
+                        // 直接按用户意图写入，不再先读一次云端列表（少一次往返，点击到云端确认更快）。
+                        // 写入是显式的「加/取消」而不是开关，重复提交同一状态是幂等的；是否生效仍由下面的回读确认。
+                        // Persist uncertainty before dispatch. Process death/cancel must not replay this write.
+                        if (!cacheChange(g) { it.copy(favoriteAttempts = it.favoriteAttempts + (card.id to FavoriteAttempt(add, now()))) }) return@launch
+                        submitted = true
+                        runInterruptible(io) { gateway.setFavorite(creds, card.id, add) }
+                        if (!current(g)) return@launch
+                        val after = runInterruptible(io) { gateway.favorites(creds) }.map(::favoriteEntry)
+                        if (!current(g)) return@launch
+                        if (after.any { it.card.id == card.id } == add) {
+                            cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card), favoriteAttempts = it.favoriteAttempts - card.id) }
+                            state { it.copy(message = if (add) "已收藏" else "已取消收藏") }
+                        } else {
+                            cacheChange(g) { it.copy(favorites = normalizeFavorites(after, it.favorites, card)) }
+                            state { it.copy(message = "云端未确认本次收藏变化，请核对后再决定；不会自动重试") }
+                        }
+                        return@launch
+                    } catch (error: AccountProtocolException) {
+                        // 101144 是风控拒绝，云端没有写入。用本机真实硬件标签重新注册一个匿名设备身份，原样重试一次。
+                        if (!submitted || rotated || error.errorCode != SHARK_REJECTED || !error.businessRefusal || !current(g)) throw error
+                        rotated = true
+                        val next = runInterruptible(io) { gateway.rotateDevice(creds) }
+                        if (!current(g)) return@launch
+                        val saved = synchronized(lock) { if (generation != g) false else saveLocked(disk.copy(credentials = next)) }
+                        if (!saved) throw error
+                        creds = next
+                    }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (current(g)) {
                     if (requiresLogin(error)) invalidate(g)
-                    else state { it.copy(message = if (submitted) "收藏请求结果不确定，请先核对云端状态；不会自动重试" else "无法读取云端收藏，本次未提交修改") }
+                    // 未提交时只可能是本机缓存写入失败，saveLocked 已经给出了对应提示，不要覆盖它。
+                    else if (submitted) state { it.copy(message = "收藏请求结果不确定，请先核对云端状态；不会自动重试") }
                 }
             } finally {
                 synchronized(lock) {
                     if (generation == g) {
                         favoriteRevision++
+                        // 乐观显示到此结束：之后界面只反映已确认的云端/本机状态。
+                        favoriteOverrides.remove(card.id)
                         mutableState.value = mutableState.value.copy(favoriteBusyIds = mutableState.value.favoriteBusyIds - card.id)
                         favoriteJobs.remove(card.id)
+                        showCacheLocked()
                     }
                 }
             }

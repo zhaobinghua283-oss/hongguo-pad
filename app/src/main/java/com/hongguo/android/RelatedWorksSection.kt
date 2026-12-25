@@ -1,5 +1,6 @@
 package com.hongguo.android
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +56,14 @@ internal fun RelatedWorksSection(
     horizontalPadding: Int = 0,
 ) {
     if (state.related.isEmpty()) return
-    val account by accountModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val account by accountModel.reservationState.collectAsStateWithLifecycle()
+    val localEntries by accountModel.localEntries.collectAsStateWithLifecycle()
     val owner = accountModel.ownerKey
     var confirmation by remember(state.selectedCard?.id, owner) { mutableStateOf<RelatedWork?>(null) }
+    // A guest reservation is kept on this device; no account or network call is involved.
+    var localConfirmation by remember(state.selectedCard?.id) { mutableStateOf<RelatedWork?>(null) }
+    var cancelLocalTarget by remember(state.selectedCard?.id) { mutableStateOf<RelatedWork?>(null) }
     val signedIn = account.sessionStatus == AccountSessionStatus.LOGGED_IN
     val posterScrim = remember {
         Brush.verticalGradient(
@@ -80,12 +87,19 @@ internal fun RelatedWorksSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(state.related, key = { it.series.id }) { work ->
-                val reserved = account.reservations.any { it.card.id.removePrefix("reservation:") == work.series.id }
+                val localReserved = work.series.id in account.localReservationIds
+                val cloudReserved = !localReserved && account.reservations.any { it.card.id.removePrefix("reservation:") == work.series.id }
+                val reserved = localReserved || cloudReserved
                 val busy = work.series.id in account.reservationBusyIds
                 val onReserve = {
-                    if (signedIn) confirmation = work else model.selectTab(AppTab.ACCOUNT)
+                    when {
+                        localReserved -> cancelLocalTarget = work
+                        cloudReserved -> Unit
+                        signedIn -> confirmation = work
+                        else -> localConfirmation = work
+                    }
                 }
-                val cardClickable = if (work.upcoming) !busy && !reserved else true
+                val cardClickable = if (work.upcoming) !busy && !cloudReserved else true
 
                 Column(
                     modifier = Modifier
@@ -142,7 +156,7 @@ internal fun RelatedWorksSection(
                             val pillBorder = if (reserved) BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f)) else null
                             Surface(
                                 onClick = onReserve,
-                                enabled = !busy && !reserved,
+                                enabled = !busy && !cloudReserved,
                                 shape = CircleShape,
                                 color = pillColor,
                                 border = pillBorder,
@@ -170,8 +184,7 @@ internal fun RelatedWorksSection(
                                         text = when {
                                             reserved -> "已预约"
                                             busy -> "预约中…"
-                                            signedIn -> "预约"
-                                            else -> "登录预约"
+                                            else -> "预约"
                                         },
                                         color = pillContentColor,
                                         fontSize = 11.sp,
@@ -234,6 +247,54 @@ internal fun RelatedWorksSection(
                 ) { Text("预约") }
             },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text("取消") } },
+        )
+    }
+
+    localConfirmation?.let { work ->
+        AlertDialog(
+            onDismissRequest = { localConfirmation = null },
+            title = { Text("预约这部作品？") },
+            text = {
+                Text(
+                    "将在本机预约《${work.series.title}》" +
+                        work.releaseText.takeIf { it.isNotEmpty() }?.let { "（$it）" }.orEmpty() +
+                        "，无需登录；上线后可在「我的预约」查看。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        localConfirmation = null
+                        val saved = accountModel.reserveLocal(work.toCard(), work.releaseText)
+                        if (saved) {
+                            Toast.makeText(context, "已在本机预约《${work.series.title}》", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "本机预约保存失败，请重试", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.testTag("related_local_reserve_confirm"),
+                ) { Text("预约") }
+            },
+            dismissButton = { TextButton(onClick = { localConfirmation = null }) { Text("取消") } },
+        )
+    }
+
+    cancelLocalTarget?.let { work ->
+        AlertDialog(
+            onDismissRequest = { cancelLocalTarget = null },
+            title = { Text("取消预约？") },
+            text = { Text("将取消本机预约《${work.series.title}》，之后可重新预约。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cancelLocalTarget = null
+                        accountModel.cancelLocalReservation(work.series.id)
+                        Toast.makeText(context, "已取消本机预约", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.testTag("related_local_cancel_confirm"),
+                ) { Text("取消预约") }
+            },
+            dismissButton = { TextButton(onClick = { cancelLocalTarget = null }) { Text("保留") } },
         )
     }
 }

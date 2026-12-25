@@ -106,7 +106,7 @@ internal fun parseUpdateNotes(raw: String): List<ReleaseNoteSection> {
 
 private fun updateSourceShortLabel(source: UpdateSource): String = when (source) {
     UpdateSource.AUTO -> "自动"
-    UpdateSource.DIRECT -> "直连"
+    UpdateSource.DIRECT -> "主线"
     UpdateSource.PROXY_PRIMARY -> "加速1"
     UpdateSource.PROXY_BACKUP -> "加速2"
 }
@@ -339,7 +339,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                 }
                             }
                             val routeHint = state.activeSource?.let { "当前命中：${it.label}" }
-                                ?: if (state.source == UpdateSource.AUTO) "直连失败时自动回退两条国内加速线路" else "已指定 ${state.source.label}"
+                                ?: if (state.source == UpdateSource.AUTO) "主线路失败时自动回退两条加速线路" else "已指定 ${state.source.label}"
                             Text(routeHint, color = Muted, fontSize = 11.sp)
                         }
                     }

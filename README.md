@@ -56,9 +56,23 @@
 ./gradlew :app:assembleRelease
 ```
 
+## 云端发版（手机操作，无需电脑）
+
+在外地没有电脑时，用手机就能发新版：
+
+1. 手机浏览器登录 github.com → 本仓库 → **Actions** → **云端发版（手机可触发）** → **Run workflow**（GitHub App 可查看运行结果；若界面没有 Run workflow 按钮就用手机浏览器）；
+2. 填版本号（只填数字，如 `1.3.1`，自动生成 `1.3.1-pad` / tag `v1.3.1` / `hongguo-pad-1.3.1.apk`）和一句话更新说明，点 **Run workflow**；
+3. 等 3–5 分钟，Actions 会：跑单测 → 构建 Release APK → 用仓库 Secrets 里的签名密钥签名 → 校验包名/版本/证书指纹 → 生成 `update.json` → 创建 GitHub Release（APK + update.json + 源码包）；
+4. 手机上的 App 打开「我的 → 关于软件 → 检查更新」（或重启 App 自动检查）即可下载安装。
+
+- 只验证不发布：勾选 **dry_run**，构建产物只作为 Actions Artifact 保留 3 天，不会产生新版。
+- 首次使用需由仓库管理员在 **Settings → Secrets and variables → Actions** 配置：`KEYSTORE_BASE64`（`keystore/hongguo-pad.jks` 的 base64）、`KEYSTORE_PASSWORD`、`KEY_PASSWORD`。密钥只保存在 GitHub Secrets，工作流结束后会删除还原出的密钥文件。
+- 详细步骤、排错与安全说明见 [云端发版与手机操作](docs/云端发版与手机操作.md)。
+
 ## 开发文档
 
-- [开发问题与解决方案记录](docs/开发问题与解决方案记录.md)：1.0.0–1.2.3 开发过程中遇到的问题、根因、已实行的解决方案与验证记录（持续追加）
+- [开发问题与解决方案记录](docs/开发问题与解决方案记录.md)：1.0.0–1.3.0 开发过程中遇到的问题、根因、已实行的解决方案与验证记录（持续追加）
+- [云端发版与手机操作](docs/云端发版与手机操作.md)：不用电脑，在手机上通过 GitHub Actions 发新版
 - [账号/收藏接入说明](docs/ACCOUNT_INTEGRATION.md)
 - [横屏手势说明](docs/LANDSCAPE.md)
 

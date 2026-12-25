@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -100,7 +101,7 @@ internal fun AccountScreen(
     latestHistory: LibraryEntry? = null,
     historyCount: Int = 0,
 ) {
-    val state by accountModel.state.collectAsStateWithLifecycle()
+    val state by accountModel.reservationState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val ownerKey = accountModel.ownerKey
     val sessionKey = accountModel.sessionKey
@@ -108,6 +109,7 @@ internal fun AccountScreen(
     val signedIn = sessionStatus == AccountSessionStatus.LOGGED_IN && state.profile != null
     var logoutRequested by remember(sessionKey, ownerKey, state.profile?.id, sessionStatus) { mutableStateOf(false) }
     var removeTarget by remember(ownerKey, state.profile?.id, sessionStatus) { mutableStateOf<LibraryEntry?>(null) }
+    var localCancelTarget by remember(ownerKey, state.profile?.id, sessionStatus) { mutableStateOf<LibraryEntry?>(null) }
     var diagnosticCopied by remember(state.loginDiagnostic) { mutableStateOf(false) }
     var localResetRequired by rememberSaveable { mutableStateOf(false) }
 
@@ -188,6 +190,16 @@ internal fun AccountScreen(
         }
     }
     val contentItems: LazyListScope.() -> Unit = {
+        // Guests can reserve upcoming works on this device; show those without an account.
+        if (!signedIn && state.reservations.isNotEmpty()) {
+            localReservationShelf(
+                entries = state.reservations,
+                releaseTexts = state.reservationReleaseTexts,
+                onOpen = onOpenLibrary,
+                onCancel = { localCancelTarget = it },
+                horizontalPadding = 16.dp,
+            )
+        }
         if (signedIn) {
             if (hasNotice) {
                 item(key = "account_notice") {
@@ -231,6 +243,7 @@ internal fun AccountScreen(
                 onRemove = { removeTarget = it },
                 showHeaderRefresh = false,
                 horizontalPadding = 16.dp,
+                onCancelLocal = { localCancelTarget = it },
             )
         } else if (sessionStatus == AccountSessionStatus.WEBSITE_ONLY) {
             if (hasNotice) {
@@ -503,6 +516,24 @@ internal fun AccountScreen(
         else state.profile?.let { "${it.nickname.ifBlank { "红果用户" }}（账号 ${it.id}）" },
         localReset = localResetRequired,
     )
+
+    localCancelTarget?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { localCancelTarget = null },
+            title = { Text("取消预约？") },
+            text = { Text("将取消本机预约《${entry.card.title}》，之后可重新预约。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        localCancelTarget = null
+                        accountModel.cancelLocalReservation(entry.card.id)
+                    },
+                    modifier = Modifier.testTag("account_local_cancel_confirm"),
+                ) { Text("取消预约") }
+            },
+            dismissButton = { TextButton(onClick = { localCancelTarget = null }) { Text("保留") } },
+        )
+    }
 }
 
 @Composable

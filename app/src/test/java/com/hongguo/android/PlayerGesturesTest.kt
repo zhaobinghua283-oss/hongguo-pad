@@ -15,7 +15,9 @@ class PlayerGesturesTest {
         assertEquals(LandscapeVerticalGesture.BRIGHTNESS, defaults.leftVertical)
         assertEquals(LandscapeVerticalGesture.VOLUME, defaults.rightVertical)
         assertEquals(LandscapeHorizontalGesture.SEEK, defaults.horizontal)
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, defaults.middleVertical)
         assertTrue(defaults.hasAnyEnabled)
+        assertTrue(defaults.verticalEpisodeSwitchEnabled)
 
         assertEquals(
             LandscapeVerticalGesture.VOLUME,
@@ -38,8 +40,90 @@ class PlayerGesturesTest {
                 leftVertical = LandscapeVerticalGesture.NONE,
                 rightVertical = LandscapeVerticalGesture.NONE,
                 horizontal = LandscapeHorizontalGesture.NONE,
+                middleVertical = LandscapeVerticalGesture.NONE,
             ).hasAnyEnabled,
         )
+        assertFalse(
+            PlayerGestureSettings(
+                leftVertical = LandscapeVerticalGesture.NONE,
+                rightVertical = LandscapeVerticalGesture.NONE,
+                horizontal = LandscapeHorizontalGesture.NONE,
+                middleVertical = LandscapeVerticalGesture.NONE,
+            ).verticalEpisodeSwitchEnabled,
+        )
+        assertEquals(
+            LandscapeVerticalGesture.SWITCH_EPISODE,
+            LandscapeVerticalGesture.fromKey("switch_episode", LandscapeVerticalGesture.BRIGHTNESS),
+        )
+    }
+
+    @Test fun landscapeMiddleRegionSwitchesEpisodesByDefaultAndCanBeCustomized() {
+        val defaults = PlayerGestureSettings()
+        assertEquals(
+            LandscapeGestureKind.SWITCH_EPISODE,
+            resolveLandscapeGestureKind(500f, 1000f, 10f, -80f, defaults),
+        )
+        assertEquals(
+            LandscapeGestureKind.SWITCH_EPISODE,
+            resolveLandscapeGestureKind(500f, 1000f, 0f, 80f, defaults),
+        )
+        // 横向拖动仍归进度手势，不会被中间栏的切集吞掉。
+        assertEquals(
+            LandscapeGestureKind.HORIZONTAL_SEEK,
+            resolveLandscapeGestureKind(500f, 1000f, 90f, 10f, defaults),
+        )
+
+        val middleOff = defaults.copy(middleVertical = LandscapeVerticalGesture.NONE)
+        assertNull(resolveLandscapeGestureKind(500f, 1000f, 0f, -80f, middleOff))
+        assertFalse(middleOff.verticalEpisodeSwitchEnabled)
+        assertEquals(
+            LandscapeGestureKind.BRIGHTNESS,
+            resolveLandscapeGestureKind(200f, 1000f, 0f, -80f, middleOff),
+        )
+
+        val middleVolume = defaults.copy(middleVertical = LandscapeVerticalGesture.VOLUME)
+        assertEquals(
+            LandscapeGestureKind.VOLUME,
+            resolveLandscapeGestureKind(500f, 1000f, 0f, 80f, middleVolume),
+        )
+        assertFalse(middleVolume.verticalEpisodeSwitchEnabled)
+
+        val sideSwitch = defaults.copy(
+            leftVertical = LandscapeVerticalGesture.SWITCH_EPISODE,
+            middleVertical = LandscapeVerticalGesture.NONE,
+        )
+        assertEquals(
+            LandscapeGestureKind.SWITCH_EPISODE,
+            resolveLandscapeGestureKind(200f, 1000f, 0f, -80f, sideSwitch),
+        )
+        assertNull(resolveLandscapeGestureKind(500f, 1000f, 0f, -80f, sideSwitch))
+        assertTrue(sideSwitch.verticalEpisodeSwitchEnabled)
+    }
+
+    @Test fun storedGestureSettingsMigrateMiddleRegionSafely() {
+        // 老版本没有中间栏字段：默认启用中间切集。
+        val migrated = PlayerGestureSettings.fromStored(
+            left = "brightness", right = "volume", horizontal = "seek", middle = null,
+        )
+        assertEquals(LandscapeVerticalGesture.BRIGHTNESS, migrated.leftVertical)
+        assertEquals(LandscapeVerticalGesture.VOLUME, migrated.rightVertical)
+        assertEquals(LandscapeHorizontalGesture.SEEK, migrated.horizontal)
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, migrated.middleVertical)
+
+        // 老版本若已把左右两栏都关掉，中间栏也保持关闭，不擅自打开切集。
+        val allOff = PlayerGestureSettings.fromStored(
+            left = "none", right = "none", horizontal = "none", middle = null,
+        )
+        assertEquals(LandscapeVerticalGesture.NONE, allOff.middleVertical)
+        assertFalse(allOff.hasAnyEnabled)
+        assertFalse(allOff.verticalEpisodeSwitchEnabled)
+
+        // 用户显式保存过中间栏时以保存值为准。
+        val explicit = PlayerGestureSettings.fromStored(
+            left = "none", right = "none", horizontal = "none", middle = "switch_episode",
+        )
+        assertEquals(LandscapeVerticalGesture.SWITCH_EPISODE, explicit.middleVertical)
+        assertTrue(explicit.verticalEpisodeSwitchEnabled)
     }
 
     @Test fun landscapeDragExcludesAllFourSystemEdges() {

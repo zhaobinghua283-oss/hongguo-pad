@@ -55,10 +55,11 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Configurable action for left or right vertical swipe during landscape full-screen playback. */
+/** Configurable action for a vertical swipe in one of the three landscape full-screen regions. */
 enum class LandscapeVerticalGesture(val key: String, val label: String) {
     BRIGHTNESS("brightness", "调节亮度"),
     VOLUME("volume", "调节音量"),
+    SWITCH_EPISODE("switch_episode", "切换剧集"),
     NONE("none", "关闭");
 
     companion object {
@@ -83,21 +84,52 @@ data class PlayerGestureSettings(
     val leftVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.BRIGHTNESS,
     val rightVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.VOLUME,
     val horizontal: LandscapeHorizontalGesture = LandscapeHorizontalGesture.SEEK,
+    /** Middle third of the screen: a vertical swipe there pages episodes like in portrait. */
+    val middleVertical: LandscapeVerticalGesture = LandscapeVerticalGesture.SWITCH_EPISODE,
 ) {
     val hasAnyEnabled: Boolean
         get() = leftVertical != LandscapeVerticalGesture.NONE ||
+            middleVertical != LandscapeVerticalGesture.NONE ||
             rightVertical != LandscapeVerticalGesture.NONE ||
             horizontal != LandscapeHorizontalGesture.NONE
 
+    /** True when at least one vertical region switches episodes, so the pager may follow vertical drags. */
+    val verticalEpisodeSwitchEnabled: Boolean
+        get() = leftVertical == LandscapeVerticalGesture.SWITCH_EPISODE ||
+            middleVertical == LandscapeVerticalGesture.SWITCH_EPISODE ||
+            rightVertical == LandscapeVerticalGesture.SWITCH_EPISODE
+
     companion object {
         internal const val PREF_LEFT_VERTICAL = "player_gesture_left_vertical"
+        internal const val PREF_MIDDLE_VERTICAL = "player_gesture_middle_vertical"
         internal const val PREF_RIGHT_VERTICAL = "player_gesture_right_vertical"
         internal const val PREF_HORIZONTAL = "player_gesture_horizontal"
+
+        /**
+         * Reads the persisted assignments. Older installs only stored left/right/horizontal; when both vertical
+         * sides were explicitly turned off, the new middle region stays off too instead of silently switching on.
+         */
+        internal fun fromStored(
+            left: String?,
+            right: String?,
+            horizontal: String?,
+            middle: String?,
+        ): PlayerGestureSettings {
+            val defaults = PlayerGestureSettings()
+            val disabled = LandscapeVerticalGesture.NONE
+            val middleDefault = if (left == disabled.key && right == disabled.key) disabled else defaults.middleVertical
+            return PlayerGestureSettings(
+                leftVertical = LandscapeVerticalGesture.fromKey(left, defaults.leftVertical),
+                rightVertical = LandscapeVerticalGesture.fromKey(right, defaults.rightVertical),
+                horizontal = LandscapeHorizontalGesture.fromKey(horizontal, defaults.horizontal),
+                middleVertical = LandscapeVerticalGesture.fromKey(middle, middleDefault),
+            )
+        }
     }
 }
 
 /** Active landscape drag gesture kind once direction is locked. */
-internal enum class LandscapeGestureKind { BRIGHTNESS, VOLUME, HORIZONTAL_SEEK }
+internal enum class LandscapeGestureKind { BRIGHTNESS, VOLUME, SWITCH_EPISODE, HORIZONTAL_SEEK }
 
 /** Lifecycle phases for a vertical landscape gesture (brightness or volume). */
 internal enum class LandscapeDragPhase { START, MOVE, END, CANCEL }
@@ -120,8 +152,8 @@ internal fun landscapeGestureMayStart(
     downY >= topEdge && downY <= height - bottomEdge
 
 /**
- * Decides which landscape gesture owns a drag past touch slop, based on dominant axis and starting half.
- * Returns null when the configured action for that direction/side is NONE.
+ * Decides which landscape gesture owns a drag past touch slop, based on the dominant axis and the third of the
+ * screen where it started. Returns null when the configured action for that direction/region is NONE.
  */
 internal fun resolveLandscapeGestureKind(
     downX: Float,
@@ -132,10 +164,16 @@ internal fun resolveLandscapeGestureKind(
 ): LandscapeGestureKind? {
     if (width <= 0f) return null
     return if (abs(dy) >= abs(dx)) {
-        val action = if (downX < width * 0.5f) settings.leftVertical else settings.rightVertical
+        val third = width / 3f
+        val action = when {
+            downX < third -> settings.leftVertical
+            downX < third * 2f -> settings.middleVertical
+            else -> settings.rightVertical
+        }
         when (action) {
             LandscapeVerticalGesture.BRIGHTNESS -> LandscapeGestureKind.BRIGHTNESS
             LandscapeVerticalGesture.VOLUME -> LandscapeGestureKind.VOLUME
+            LandscapeVerticalGesture.SWITCH_EPISODE -> LandscapeGestureKind.SWITCH_EPISODE
             LandscapeVerticalGesture.NONE -> null
         }
     } else {
@@ -306,6 +344,7 @@ internal fun PlayerGestureHud(
             else -> AppIcons.VolumeUp
         }
         LandscapeGestureKind.HORIZONTAL_SEEK -> return
+        LandscapeGestureKind.SWITCH_EPISODE -> return
     }
     val label = if (kind == LandscapeGestureKind.BRIGHTNESS) "亮度" else "音量"
     Column(

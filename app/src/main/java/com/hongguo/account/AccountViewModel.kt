@@ -2,17 +2,42 @@ package com.hongguo.account
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.hongguo.account.protocol.RelatedWork
 import com.hongguo.android.DramaCard
 import com.hongguo.android.HongguoApplication
 import com.hongguo.android.LibraryEntry
+import com.hongguo.android.LocalReservationStore
+import com.hongguo.android.withLocalReservations
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 
 /** UI recreation does not create a new login session or resend a verification code. */
 class AccountViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = (application as HongguoApplication).accountRepository
+    private val localReservations = (application as HongguoApplication).localReservations
     val state = repository.state
+    /** Device-local reservations; empty for accounts that never reserved without logging in. */
+    internal val localEntries = localReservations.entries
+    /** Cloud account state with this device's reservations overlaid; use this for shelf display. */
+    internal val reservationState = combine(repository.state, localReservations.entries) { account, device ->
+        account.withLocalReservations(device)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        repository.state.value.withLocalReservations(localReservations.entries.value),
+    )
     val ownerKey: String? get() = repository.ownerKey
     val sessionKey: String get() = repository.sessionKey
+
+    /** Reserve an upcoming work on this device without logging in. Returns true when newly saved. */
+    internal fun reserveLocal(card: DramaCard, releaseText: String): Boolean = runCatching {
+        localReservations.add(card, releaseText)
+    }.getOrDefault(false)
+
+    internal fun cancelLocalReservation(id: String): Boolean = runCatching { localReservations.remove(id) }.getOrDefault(false)
+
     fun startQrLogin() = repository.startQrLogin()
     fun cancelLogin() = repository.cancelLogin()
     fun sendSms(phone: String) = repository.sendSms(phone)

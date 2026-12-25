@@ -34,6 +34,8 @@ data class AccountState(
     val reservationOnlineIds: Set<String> = emptySet(),
     /** Platform release text of upcoming reservations, such as 预计11月21日上线, keyed by the entry's card id. */
     val reservationReleaseTexts: Map<String, String> = emptyMap(),
+    /** Device-local reservations shown in the shelf: card id -> local reservation id. */
+    val localReservationIds: Map<String, String> = emptyMap(),
     val historyError: String? = null,
     val likesError: String? = null,
     val favoritesError: String? = null,

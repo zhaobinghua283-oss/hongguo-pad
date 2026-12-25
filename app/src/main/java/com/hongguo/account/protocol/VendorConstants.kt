@@ -4,8 +4,55 @@
 package com.hongguo.account.protocol
 
 internal object VendorConstants {
+    private const val LEGACY_MODEL = "25053RT47C"
     const val VIDEO_UA = "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
     const val APP_UA = "com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3)"
+    private val NON_QUERY_DEVICE_KEYS = setOf("device_manufacturer", "user_agent")
+
+    /** Real hardware labels of this phone, so device registration and signatures stop claiming a fixed Redmi. */
+    data class DeviceHardware(val model: String, val brand: String, val manufacturer: String)
+
+    /** Returns null in headless JVM tests, keeping the legacy fixture defaults for the pinned vectors. */
+    fun localDeviceHardware(): DeviceHardware? = runCatching {
+        val model = android.os.Build.MODEL?.trim().orEmpty()
+        val brand = android.os.Build.BRAND?.trim().orEmpty()
+        val manufacturer = android.os.Build.MANUFACTURER?.trim().orEmpty().ifEmpty { brand }
+        if (model.isEmpty() || brand.isEmpty()) null else DeviceHardware(reportedValue(model), reportedValue(brand), reportedValue(manufacturer))
+    }.getOrNull()
+
+    private fun reportedValue(value: String): String =
+        if (value.isEmpty() || value.length > 128 || value.any { it.code < 32 || it.code == 127 }) "unknown" else value
+
+    fun videoUa(device: Map<String, String>): String {
+        val model = headerModel(device["device_type"])
+        return if (model == LEGACY_MODEL) VIDEO_UA
+        else "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; $model; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
+    }
+
+    fun appUa(device: Map<String, String>): String {
+        val model = headerModel(device["device_type"])
+        return if (model == LEGACY_MODEL) APP_UA
+        else "com.phoenix.read/72232 (Linux; U; Android 16; zh_CN; $model; Build/BP2A.250605.031.A3)"
+    }
+
+    /** Seeds a newly registered device with the local hardware labels while preserving legacy defaults for tests. */
+    fun registrationDevice(hardware: DeviceHardware? = localDeviceHardware()): MutableMap<String, String> = LinkedHashMap(device).apply {
+        if (hardware != null) {
+            put("device_type", hardware.model)
+            put("device_brand", hardware.brand)
+            put("device_manufacturer", hardware.manufacturer)
+        }
+    }
+
+    fun queryDevice(device: Map<String, String>): Map<String, String> =
+        device.filterKeys { it !in NON_QUERY_DEVICE_KEYS }
+
+    private fun headerModel(raw: String?): String {
+        val cleaned = raw?.trim().orEmpty().ifEmpty { return LEGACY_MODEL }
+        if (cleaned.all { it.code < 127 }) return cleaned
+        return java.net.URLEncoder.encode(cleaned, "UTF-8").replace("+", "%20")
+    }
+
     val device = linkedMapOf(
         "ac" to "wifi",
         "channel" to "update_64",

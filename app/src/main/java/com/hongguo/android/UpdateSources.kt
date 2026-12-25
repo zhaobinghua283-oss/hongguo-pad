@@ -5,7 +5,7 @@ import java.util.Locale
 
 enum class UpdateSource(val label: String) {
     AUTO("自动切换"),
-    DIRECT("GitHub 直连"),
+    DIRECT("主线路"),
     PROXY_PRIMARY("加速线路 1"),
     PROXY_BACKUP("加速线路 2"),
 }
@@ -36,8 +36,18 @@ object UpdateSources {
             host == "github.com" -> canonicalUri(raw)
             host in assetHosts -> Unit // GitHub asset redirects contain an expiring signed query.
             host in proxyHosts.values -> {
-                require(uri.rawQuery == null) { "UPDATE_SOURCE_URL_INVALID" }
-                canonicalUri(uri.rawPath.removePrefix("/"))
+                // Mirrors forward either a canonical GitHub release URL or, as gh-proxy does for release
+                // assets, a signed asset URL wrapped in the mirror with its expiring query preserved.
+                val embedded = uri.rawPath.removePrefix("/")
+                val target = try { URI(embedded) } catch (_: Exception) { throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID") }
+                when (target.host?.lowercase(Locale.ROOT)) {
+                    "github.com" -> {
+                        require(uri.rawQuery == null) { "UPDATE_SOURCE_URL_INVALID" }
+                        canonicalUri(embedded)
+                    }
+                    in assetHosts -> secureUri(embedded)
+                    else -> throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID")
+                }
             }
             else -> throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID")
         }

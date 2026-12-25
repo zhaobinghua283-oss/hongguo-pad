@@ -1,7 +1,5 @@
 package com.hongguo.android
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1176,7 +1174,7 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("横屏手势设置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        text = "仅横屏全屏播放时生效，竖屏仍保持上下滑切集",
+                        text = "仅横屏全屏播放时生效；竖屏始终上下滑切集。横屏下把任意一栏设为「切换剧集」后，在该区域上下滑即可换集（默认中间一栏）。",
                         color = Muted,
                         fontSize = 12.sp,
                         lineHeight = 19.sp,
@@ -1190,6 +1188,16 @@ internal fun PlaybackSettingsScreen(state: HongguoUiState, model: HongguoViewMod
                     labelOf = { it.label },
                     tagOf = { "settings_gesture_left_${it.key}" },
                     onSelect = model::setLandscapeLeftGesture,
+                )
+                HorizontalDivider(color = Line.copy(alpha = 0.55f))
+                PlaybackGestureOptionGroup(
+                    title = "中间上下滑动",
+                    currentLabel = state.playerGestures.middleVertical.label,
+                    options = LandscapeVerticalGesture.entries,
+                    selected = state.playerGestures.middleVertical,
+                    labelOf = { it.label },
+                    tagOf = { "settings_gesture_middle_${it.key}" },
+                    onSelect = model::setLandscapeMiddleGesture,
                 )
                 HorizontalDivider(color = Line.copy(alpha = 0.55f))
                 PlaybackGestureOptionGroup(
@@ -1793,6 +1801,62 @@ internal fun AboutSoftwareScreen(
                 }
             }
         }
+        val playbackConfig by PlaybackConfigManager.status.collectAsStateWithLifecycle()
+        Surface(
+            shape = cardShape,
+            color = CardSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, Line, cardShape),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_playback_config")
+                    .clickable(enabled = !playbackConfig.refreshing) { PlaybackConfigManager.refreshAsync() }
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SoftOrange),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(AppIcons.Refresh, null, Modifier.size(19.dp), tint = AccentInk)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("取流配置", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = when {
+                            playbackConfig.refreshing -> "正在检查远程配置…"
+                            playbackConfig.remote -> "v${playbackConfig.configVersion} · ${playbackConfig.name}（远程）"
+                            else -> "v${playbackConfig.configVersion} · ${playbackConfig.name}（内置）"
+                        },
+                        color = Muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (playbackConfig.lastError.isNotBlank()) {
+                        Text(
+                            text = "上次检查失败：${playbackConfig.lastError}",
+                            color = Muted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (playbackConfig.refreshing) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
+                } else {
+                    Text("刷新", color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
         Surface(
             shape = cardShape,
             color = CardSurface,
@@ -1801,27 +1865,6 @@ internal fun AboutSoftwareScreen(
                 .border(1.dp, Line, cardShape),
         ) {
             Column {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/${BuildConfig.UPDATE_REPOSITORY}")),
-                                )
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("开源项目与发布页", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Text(BuildConfig.UPDATE_REPOSITORY, color = Muted, fontSize = 12.sp)
-                }
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

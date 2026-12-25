@@ -17,6 +17,15 @@ object MobilePlayerV5 {
 
     const val SINGLE_ENDPOINT = "https://api5-normal-sinfonlinea.fqnovel.com/novel/player/video_model/v1/"
 
+    /**
+     * 7.4.7.32 客户端的单集取流地址（2026-12-24 起上游改签名信封后旧地址回空）。
+     * 参考 tsukiyo-zero/hongguoTV 2939785 对齐的官方请求。
+     */
+    const val CURRENT_SINGLE_ENDPOINT = "https://reading.snssdk.com/novel/player/video_model/v1/"
+
+    // 7.4.7.32 官方客户端的播放公共参数已移到 PlaybackConfig.BUILT_IN_JSON（可远程热更新），
+    // 与注册/推荐等接口的设备画像分开，避免影响其他请求。
+
     /** video_tab 属于 player 签名族，走 v5 无正文 GET。 */
     const val TAB_ENDPOINT =
         "https://api5-normal-sinfonlineb.fqnovel.com/reading/bookapi/video_tab/multi_video_model/v1/"
@@ -129,6 +138,54 @@ object MobilePlayerV5 {
         val headers = PlayerSign.headers(query, request.body, now, deviceId)
         headers["x-ss-req-ticket"] = query.substringAfter("_rticket=").substringBefore('&')
         return request.copy(headers = headers + request.headers)
+    }
+
+    /**
+     * 当前官方客户端的单集取流（2026-12-25 对齐 tsukiyo-zero/hongguoTV 2939785 的 7.4.7.32 形态）：
+     * POST reading.snssdk.com，query 为官方公共参数 + 设备身份，body 是扁平对象（非 biz_param 嵌套），
+     * x-medusa 使用全零 envelope flag 与 field21=369（见 [Signer.medusaV5]）。
+     * 旧 [requestSingle] 保留作兼容回退。
+     */
+    @JvmStatic
+    fun requestSingleCurrent(
+        id: String, deviceId: String, iid: String, cdid: String, now: Long,
+    ): Request = requestSingleCurrent(id, PlaybackConfigStore.current(), deviceId, iid, cdid, now).first()
+
+    /**
+     * 按当前生效的取流配置构建单集请求：每个 endpoint 一条请求（列表顺序即尝试顺序）。
+     * 内置默认配置（[PlaybackConfig.BUILT_IN_JSON]）与 1.2.4 的硬编码请求逐字节一致；
+     * 远程配置可改 endpoint / 公共参数 / 请求体模板 / UA / gzip。
+     */
+    @JvmStatic
+    fun requestSingleCurrent(
+        id: String, config: PlaybackConfig, deviceId: String, iid: String, cdid: String, now: Long,
+    ): List<Request> {
+        require(listOf(id, deviceId, iid).all { it.matches(Regex("[0-9]{1,30}")) })
+        val spec = config.singleCurrent
+        require(spec.endpoints.isNotEmpty()) { "取流配置缺少接口地址" }
+        val raw = spec.bodyText(id).toByteArray(Charsets.UTF_8)
+        val body = if (spec.gzip) gzip(raw) else raw
+        val requests = ArrayList<Request>(spec.endpoints.size)
+        for (endpoint in spec.endpoints) {
+            val query = LinkedHashMap<String, String>(spec.appParameters)
+            query["iid"] = iid
+            query["cdid"] = cdid
+            query["device_id"] = deviceId
+            query["_rticket"] = now.toString()
+            val signed = signer.signPlayback(endpoint, query, body, now)
+            val headers = LinkedHashMap(signed.headers)
+            headers["User-Agent"] = spec.userAgent
+            headers["Accept"] = "application/json"
+            if (spec.gzip) headers["Content-Encoding"] = "gzip"
+            requests.add(Request(signed.url, headers, body))
+        }
+        return requests
+    }
+
+    private fun gzip(input: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        GZIPOutputStream(output).use { it.write(input) }
+        return output.toByteArray()
     }
 
     private fun compressedRequest(

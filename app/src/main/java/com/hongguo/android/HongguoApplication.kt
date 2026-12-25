@@ -8,6 +8,8 @@ import java.security.SecureRandom
 class HongguoApplication : Application() {
     /** The media and account requesters share lifecycle, never credentials or device identity. */
     val accountRepository: AccountRepository by lazy { AccountRepository(this) }
+    /** Upcoming works reserved on this device without logging in. */
+    internal val localReservations: LocalReservationStore by lazy { LocalReservationStore(this) }
 
     override fun onCreate() {
         super.onCreate()
@@ -19,5 +21,7 @@ class HongguoApplication : Application() {
         }
         val config = assets.open("upstream.json").bufferedReader().use { it.readText() }
         Config.initialize(config, cacheDir.resolve("media").absolutePath, deviceId)
+        // 取流配置：先用本地缓存/内置默认，再后台拉取远程 playback.json（失败不影响播放）。
+        PlaybackConfigManager.initialize(this)
     }
 }

@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.hongguo.account.AccountViewModel
+import com.hongguo.android.comments.SeriesReviewFormat
 
 @Composable
 internal fun DetailScreen(state: HongguoUiState, model: HongguoViewModel, accountModel: AccountViewModel) {
@@ -529,14 +530,28 @@ private fun DetailActions(
         val busy = card.id in accountState.favoriteBusyIds
         val uncertain = card.id in accountState.favoriteUncertainIds
         val favoriteLabel = when {
-            busy -> "正在同步收藏"
-            uncertain -> "核对收藏状态"
+            // 星标已按点击意图切换；同步中/待核对只作为附加说明，不再遮住新的收藏状态。
+            uncertain && !busy -> "核对收藏状态"
+            busy -> (if (favorite) "取消收藏" else "加入收藏") + "，正在同步"
             favorite -> "取消收藏"
             else -> "加入收藏"
         }
+        // 收藏数：详情接口计数 + 本次点击星标后的本地增减（与播放页一致）；图标旁只显示数量，不显示「收藏」文字。
+        var favoriteBaseline by remember(card.id) { mutableStateOf<Boolean?>(null) }
+        val favoriteDelta = favoriteBaseline?.let { baseline ->
+            when {
+                favorite == baseline -> 0L
+                favorite -> 1L
+                else -> -1L
+            }
+        } ?: 0L
+        val favoriteCountText = detail?.let { SeriesReviewFormat.compactWan((it.favorites + favoriteDelta).coerceAtLeast(0L)) }.orEmpty()
         // Single Unified Favorite Button
         Surface(
-            onClick = { model.toggleFavorite(card) },
+            onClick = {
+                if (favoriteBaseline == null) favoriteBaseline = favorite
+                model.toggleFavorite(card)
+            },
             enabled = !busy,
             shape = RoundedCornerShape(14.dp),
             color = if (favorite) SoftOrange else CardSurface,
@@ -551,23 +566,34 @@ private fun DetailActions(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = AccentInk)
-                } else {
-                    Icon(
-                        imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = if (favorite) AccentInk else Ink,
+                // 点击后星标立即按意图切换；同步中的小圆环只表示「云端还在确认」，不再挡住星标和数量。
+                Icon(
+                    imageVector = if (favorite) AppIcons.StarFilled else AppIcons.Star,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = if (favorite) AccentInk else Ink,
+                )
+                if (uncertain && !busy) {
+                    Text(
+                        text = "核对",
+                        color = AccentInk,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                } else if (favoriteCountText.isNotEmpty()) {
+                    Text(
+                        text = favoriteCountText,
+                        color = if (favorite) AccentInk else Ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("detail_favorite_count"),
                     )
                 }
-                Text(
-                    text = if (uncertain) "核对" else if (favorite) "已收藏" else "收藏",
-                    color = if (favorite) AccentInk else Ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                )
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.8.dp, color = AccentInk)
+                }
             }
         }
     }
