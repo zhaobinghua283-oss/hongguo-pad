@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -12,8 +12,8 @@ android {
         applicationId = "com.hongguo.pad"
         minSdk = 26
         targetSdk = 36
-    versionCode = providers.gradleProperty("appVersionCode").orElse("130").get().toInt()
-    versionName = providers.gradleProperty("appVersionName").orElse("1.3.0-pad").get()
+    versionCode = providers.gradleProperty("appVersionCode").orElse("131").get().toInt()
+    versionName = providers.gradleProperty("appVersionName").orElse("1.3.1-pad").get()
         // 应用内更新走自建发布仓库的 update.json（界面不展示仓库地址）；包名/签名与官方发布版不同，不能混用。
         buildConfigField("String", "UPDATE_REPOSITORY", "\"zhaobinghua283-oss/hongguo-pad\"")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"https://github.com/zhaobinghua283-oss/hongguo-pad/releases/latest/download/update.json\"")
