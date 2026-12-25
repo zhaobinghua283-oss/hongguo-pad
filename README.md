@@ -56,6 +56,12 @@
 ./gradlew :app:assembleRelease
 ```
 
+## 开发文档
+
+- [开发问题与解决方案记录](docs/开发问题与解决方案记录.md)：1.0.0–1.2.3 开发过程中遇到的问题、根因、已实行的解决方案与验证记录（持续追加）
+- [账号/收藏接入说明](docs/ACCOUNT_INTEGRATION.md)
+- [横屏手势说明](docs/LANDSCAPE.md)
+
 ## 许可证
 
 GPL-3.0-only。上游版权归各作者所有，详见 `LICENSE`、`THIRD_PARTY_NOTICES.md`。
