@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "configVersion": 1,
+  "configVersion": 2,
   "name": "1.2.4 单集取流（7.4.7.32）",
   "publishedAt": "2026-12-25T22:00:00+08:00",
-  "notes": "7.4.7.32 单集接口 + 新签名信封；与 1.2.4 内置默认一致。",
+  "notes": "远程热更新已启用：7.4.7.32 单集接口 + 新签名信封，与 1.2.4 内置默认一致。",
   "minVersionCode": 0,
   "singleCurrent": {
     "enabled": true,
