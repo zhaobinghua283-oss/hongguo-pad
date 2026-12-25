@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
-  "configVersion": 5,
-  "name": "测试-故障配置（无效接口）",
+  "configVersion": 6,
+  "name": "1.2.4 单集取流（7.4.7.32）",
   "publishedAt": "2026-12-25T22:00:00+08:00",
   "notes": "远程热更新已启用：7.4.7.32 单集接口 + 新签名信封，与 1.2.4 内置默认一致。",
   "minVersionCode": 0,
   "singleCurrent": {
     "enabled": true,
-    "endpoints": ["https://api5-normal-nonexist.fqnovel.com/novel/player/video_model/v1/"],
+    "endpoints": ["https://reading.snssdk.com/novel/player/video_model/v1/"],
     "appParameters": {
       "aid": "8662",
       "app_name": "novelread",
@@ -41,5 +41,5 @@
     "gzip": true,
     "userAgent": "okhttp/4.12.0"
   },
-  "modelRoutes": ["SINGLE_CURRENT"]
+  "modelRoutes": ["SINGLE_CURRENT", "SINGLE_TAB", "SINGLE_V5", "MOBILE_V5", "LEGACY_MULTI", "TAB_V5", "LEGACY_SINGLE"]
 }
