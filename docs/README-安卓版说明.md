@@ -419,6 +419,28 @@ private fun Activity.isTabletSized(): Boolean {
 
 **注意**：v1.3.1 是「云端发版验证版」，功能与 1.3.0 相同（无功能变化）；同一版本号不能重复发布；`release-signing.sha256` 是证书指纹不是 APK 指纹。
 
+## 四点十一、2026-12-26 上游巡检（接口变更提醒）
+
+**为什么做**：上游一改接口，App 就播不了；但平时不会天天去看上游仓库。用户问「先获取上游接口再加入仓库，这个阶段怎么办」→ 定了推荐方案：**自动发现上游变化 + 开 GitHub Issue 提醒**，但不自动改配置、不自动发版。
+
+**做了什么**：
+
+- 新增 `.github/workflows/upstream-watch.yml`（「上游巡检（接口变更提醒）」）：cron `17 */6 * * *`（每 6 小时）+ 手动 `Run workflow`（可选 `force`）；权限 `contents: write` + `issues: write`；跑完把 `.github/upstream-state.json` 提交回 main。
+- 新增 `tools/upstream_watch.py`（只用 Python 标准库）：对比上次 sha → 有新提交就拉 compare（改动文件 + diff + 提交说明）→ 提取上游取流参数（版本、单集路径、主机、请求体字段）→ 与 `config/playback.json` 对比 → 分类判断（代码级 / 可能配置级 / 仅文档 / 其它）→ 写 issue；TV 版本号变了还会自动生成候选配置（改动字段 + 完整 JSON）。首次运行只记基线；没变化什么都不做；`--dry-run` 只打印。
+- 初始基线：`.github/upstream-state.json`（desktop `08ba8f2c`、TV `eba86740`）。
+- 文档：`out/上游巡检与接口变更处理.md`（仓库 `docs/` 同名文件）。
+
+**怎么用**：上游有变 → 手机 GitHub App 收到 issue → 按 issue 里「手机怎么处理（三句话）」：改 `config/playback.json`（1–3 分钟生效）或把 issue 链接发给 AI 改代码 / 云端发版。处理完关闭 issue。
+
+**验证（2026-12-26）**：
+
+- 本地 `--dry-run --force`：提取 desktop 7.4.9.32/74932、TV 7.4.7.32/74732、请求体 3 / 9 / 9 字段，与预期一致。
+- 本地模拟旧 state 的 `--dry-run`：正确列出改动文件、提交；注释改动被 diff 分析降级为「文档/说明」；候选配置生成单测通过。
+- 真实工作流 run 51886879461（force=true）：15 秒成功 → issue #1（验证后关闭）→ state 提交 `e6da290`；run 51886997916（不带 force）→「上游没有新提交，不提醒。」幂等。
+- `gh workflow list`：「云端发版（手机可触发）」「上游巡检（接口变更提醒）」均 active。
+
+**限制**：只提醒不自动改；GitHub 定时可能晚几分钟；公开仓库 60 天无活动会停用定时任务（到 Actions 页点 Enable workflow 或手动 Run workflow 一次恢复）。
+
 ---
 ## 五、装到爸爸设备上
 

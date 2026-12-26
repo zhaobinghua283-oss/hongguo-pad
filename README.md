@@ -69,10 +69,20 @@
 - 首次使用需由仓库管理员在 **Settings → Secrets and variables → Actions** 配置：`KEYSTORE_BASE64`（`keystore/hongguo-pad.jks` 的 base64）、`KEYSTORE_PASSWORD`、`KEY_PASSWORD`。密钥只保存在 GitHub Secrets，工作流结束后会删除还原出的密钥文件。
 - 详细步骤、排错与安全说明见 [云端发版与手机操作](docs/云端发版与手机操作.md)。
 
+## 上游巡检（接口变更提醒）
+
+上游（[it00021hot/hongguo-desktop](https://github.com/it00021hot/hongguo-desktop)、[tsukiyo-zero/hongguoTV](https://github.com/tsukiyo-zero/hongguoTV)）一改取流接口，App 就可能播不了。仓库里的 GitHub Actions 工作流「上游巡检（接口变更提醒）」每 6 小时自动检查这两个仓库有没有新提交 / 新 Release：
+
+- 有新变化 → 自动开一个 GitHub Issue（手机 GitHub App 会推送），里面列出改动文件、提交说明、自动提取的上游取流参数与 `config/playback.json` 的对比、判断（代码级 / 可能只是版本参数 / 仅文档）以及处理建议；
+- 只提醒，**不自动改配置、不自动发版**；上游 hongguoTV 版本号变了会附「候选配置」，复制进 `config/playback.json` 即可；
+- 手机手动触发：**Actions** → **上游巡检（接口变更提醒）** → **Run workflow**（勾 `force` 可立刻生成一份状态报告）；
+- 详细说明见 [上游巡检与接口变更处理](docs/上游巡检与接口变更处理.md)。
+
 ## 开发文档
 
 - [开发问题与解决方案记录](docs/开发问题与解决方案记录.md)：1.0.0–1.3.0 开发过程中遇到的问题、根因、已实行的解决方案与验证记录（持续追加）
 - [云端发版与手机操作](docs/云端发版与手机操作.md)：不用电脑，在手机上通过 GitHub Actions 发新版
+- [上游巡检与接口变更处理](docs/上游巡检与接口变更处理.md)：每 6 小时检查上游取流接口变化，有变化开 GitHub Issue 提醒
 - [账号/收藏接入说明](docs/ACCOUNT_INTEGRATION.md)
 - [横屏手势说明](docs/LANDSCAPE.md)
 
