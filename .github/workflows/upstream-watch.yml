@@ -1,0 +1,71 @@
+name: 上游巡检（接口变更提醒）
+
+# 用途：不用电脑，自动盯着两个上游仓库有没有新提交/新 Release，有变化就开一个 GitHub Issue 提醒。
+#  - 每 6 小时自动跑一次（GitHub 的定时任务，可能延迟几分钟到几十分钟）；
+#  - 手机 GitHub App → 仓库 → Actions → 「上游巡检（接口变更提醒）」→ Run workflow 可随时手动跑；
+#  - 只提醒，不自动改 config/playback.json、不自动发版（改配置/发版仍由人决定）；
+#  - 首次运行只记录基线，不发 issue；之后上游有新提交才发 issue；
+#  - 勾选 force 可立即生成一份「上游状态报告」issue（测试用）。
+# 说明：公开仓库 60 天无提交时 GitHub 会自动停用定时任务；到 Actions 页点一下 Enable workflow，
+#       或手动 Run workflow 一次即可恢复（手机 GitHub App 也能触发）。
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "即使上游没有新提交，也生成一份「上游状态报告」issue（测试/手动查看用）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 巡检上游并生成提醒
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$FORCE" = "true" ]; then
+            python tools/upstream_watch.py --force
+          else
+            python tools/upstream_watch.py
+          fi
+
+      - name: 提交巡检状态
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain .github/upstream-state.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/upstream-state.json
+            git commit -m "chore(upstream-watch): 更新上游巡检状态"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          else
+            echo "状态无变化，无需提交。"
+          fi

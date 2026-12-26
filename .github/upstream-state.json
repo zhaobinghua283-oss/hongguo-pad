@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "checkedAt": "2026-12-26T02:54:45Z",
+  "repos": {
+    "it00021hot/hongguo-desktop": {
+      "sha": "08ba8f2c859df4171bed41e5f3af7de14550d7bf",
+      "date": "2026-12-25T11:30:22Z",
+      "message": "docs(playback): 更新官方签名取流路径说明",
+      "checkedAt": "2026-12-26T02:54:45Z"
+    },
+    "tsukiyo-zero/hongguoTV": {
+      "sha": "eba86740452c40894e0aa9e5424935bf10dc8534",
+      "date": "2026-12-25T23:28:29Z",
+      "message": "Merge pull request #180 from tsukiyo-zero/fix-home-trial-test-flake",
+      "checkedAt": "2026-12-26T02:54:45Z"
+    }
+  }
+}
