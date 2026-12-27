@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-26T13:01:19Z",
-  "lastIssue": 2,
-  "lastIssueAt": "2026-12-26T13:01:19Z",
+  "checkedAt": "2026-12-27T13:15:32Z",
+  "lastIssue": 3,
+  "lastIssueAt": "2026-12-27T13:15:32Z",
   "repos": {
     "it00021hot/hongguo-desktop": {
       "sha": "08ba8f2c859df4171bed41e5f3af7de14550d7bf",
       "date": "2026-12-25T11:30:22Z",
       "message": "docs(playback): 更新官方签名取流路径说明",
-      "checkedAt": "2026-12-26T13:01:19Z",
-      "lastIssue": 2
+      "checkedAt": "2026-12-27T13:15:32Z",
+      "lastIssue": 3
     },
     "tsukiyo-zero/hongguoTV": {
-      "sha": "1ce99c9ea0d28bc20fad818c9aed2e86cefe5c15",
-      "date": "2026-12-26T08:39:32Z",
-      "message": "chore: 合入 TV 0.1.49 正式发布准备",
-      "checkedAt": "2026-12-26T13:01:19Z",
-      "lastIssue": 2
+      "sha": "9ac96458d4e3efa6675d756c72b461a932b0455b",
+      "date": "2026-12-27T08:43:04Z",
+      "message": "Merge pull request #190 from tsukiyo-zero/fix-decoder-lessons-and-relay-geometry",
+      "checkedAt": "2026-12-27T13:15:32Z",
+      "lastIssue": 3
     }
   }
 }
