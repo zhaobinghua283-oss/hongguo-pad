@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-27T13:15:32Z",
-  "lastIssue": 3,
-  "lastIssueAt": "2026-12-27T13:15:32Z",
+  "checkedAt": "2026-12-27T22:15:50Z",
+  "lastIssue": 4,
+  "lastIssueAt": "2026-12-27T22:15:50Z",
   "repos": {
     "it00021hot/hongguo-desktop": {
       "sha": "08ba8f2c859df4171bed41e5f3af7de14550d7bf",
       "date": "2026-12-25T11:30:22Z",
       "message": "docs(playback): 更新官方签名取流路径说明",
-      "checkedAt": "2026-12-27T13:15:32Z",
-      "lastIssue": 3
+      "checkedAt": "2026-12-27T22:15:50Z",
+      "lastIssue": 4
     },
     "tsukiyo-zero/hongguoTV": {
-      "sha": "9ac96458d4e3efa6675d756c72b461a932b0455b",
-      "date": "2026-12-27T08:43:04Z",
-      "message": "Merge pull request #190 from tsukiyo-zero/fix-decoder-lessons-and-relay-geometry",
-      "checkedAt": "2026-12-27T13:15:32Z",
-      "lastIssue": 3
+      "sha": "a3fc4eb89ef4b9b54918ebbcba6cdb7695d1b0a4",
+      "date": "2026-12-27T13:38:46Z",
+      "message": "Merge pull request #191 from tsukiyo-zero/feature-cast-guide",
+      "checkedAt": "2026-12-27T22:15:50Z",
+      "lastIssue": 4
     }
   }
 }
