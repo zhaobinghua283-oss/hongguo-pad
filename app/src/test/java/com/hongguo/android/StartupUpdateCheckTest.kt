@@ -12,13 +12,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -48,7 +46,7 @@ class StartupUpdateCheckTest {
 
     private fun provider(
         preferences: SharedPreferences,
-        check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
+        check: suspend () -> AppUpdate,
     ): ViewModelProvider {
         val store = ViewModelStore().also(stores::add)
         val factory = object : ViewModelProvider.Factory {
@@ -60,20 +58,20 @@ class StartupUpdateCheckTest {
     }
 
     private fun model(preferences: SharedPreferences = MemoryPreferences(),
-                      check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate): UpdateViewModel =
+                      check: suspend () -> AppUpdate): UpdateViewModel =
         provider(preferences, check)[UpdateViewModel::class.java]
 
     @Test fun everyColdStartCanFindAReleasePublishedAfterAnEarlierCheckOnTheSameDay() = runTest {
         val preferences = MemoryPreferences()
         preferences.edit().putLong("last_attempt", System.currentTimeMillis()).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update(installedVersion) }
+        val first = model(preferences) { calls++; update(installedVersion) }
         runCurrent()
         assertEquals(1, calls)
         assertTrue(first.state.value.automaticChecksEnabled)
         assertFalse(first.state.value.visible)
 
-        val nextColdStart = model(preferences) { _, _ -> calls++; update() }
+        val nextColdStart = model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(2, calls)
         assertTrue(nextColdStart.state.value.visible)
@@ -82,7 +80,7 @@ class StartupUpdateCheckTest {
 
     @Test fun aRetainedModelAndForegroundCallbacksDoNotRepeatTheStartupRequest() = runTest {
         var calls = 0
-        val provider = provider(MemoryPreferences()) { _, _ -> calls++; update(installedVersion) }
+        val provider = provider(MemoryPreferences()) { calls++; update(installedVersion) }
         val retained = provider[UpdateViewModel::class.java]
         runCurrent()
         repeat(3) {
@@ -98,8 +96,8 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences()
         preferences.edit().putBoolean("automatic_checks", false).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update() }
-        val second = model(preferences) { _, _ -> calls++; update() }
+        val first = model(preferences) { calls++; update() }
+        val second = model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(0, calls)
         assertFalse(first.state.value.automaticChecksEnabled)
@@ -116,13 +114,13 @@ class StartupUpdateCheckTest {
         val preferences = MemoryPreferences()
         preferences.edit().putBoolean("automatic_checks", false).apply()
         var calls = 0
-        val first = model(preferences) { _, _ -> calls++; update(installedVersion) }
+        val first = model(preferences) { calls++; update(installedVersion) }
         first.setAutomaticChecksEnabled(true)
         runCurrent()
         assertEquals(0, calls)
         assertTrue(first.state.value.automaticChecksEnabled)
 
-        model(preferences) { _, _ -> calls++; update() }
+        model(preferences) { calls++; update() }
         runCurrent()
         assertEquals(1, calls)
     }
@@ -131,9 +129,8 @@ class StartupUpdateCheckTest {
         val response = CompletableDeferred<AppUpdate>()
         var calls = 0
         var cancellations = 0
-        val model = model { _, onSource ->
+        val model = model {
             calls++
-            onSource(UpdateSource.DIRECT)
             try { response.await() }
             catch (cancelled: CancellationException) { cancellations++; throw cancelled }
         }
@@ -152,12 +149,11 @@ class StartupUpdateCheckTest {
         assertFalse(model.state.value.checking)
         assertTrue(model.state.value.visible)
         assertNull(model.state.value.update)
-        assertEquals(UpdateSource.DIRECT, model.state.value.activeSource)
     }
 
     @Test fun backgroundFailuresAndUnsupportedReleasesStayQuietButManualFailuresRemainVisible() = runTest {
         var calls = 0
-        val failure = model { _, _ -> calls++; throw IOException("UPDATE_CHECK_NETWORK_FAILED") }
+        val failure = model { calls++; throw IOException("UPDATE_CHECK_NETWORK_FAILED") }
         runCurrent()
         assertEquals(1, calls)
         assertFalse(failure.state.value.visible)
@@ -170,7 +166,7 @@ class StartupUpdateCheckTest {
         assertTrue(failure.state.value.visible)
         assertNotNull(failure.state.value.error)
 
-        val unsupported = model { _, _ -> update(sdk = 99) }
+        val unsupported = model { update(sdk = 99) }
         runCurrent()
         assertFalse(unsupported.state.value.visible)
         assertNull(unsupported.state.value.update)
@@ -180,7 +176,7 @@ class StartupUpdateCheckTest {
         val firstResponse = CompletableDeferred<AppUpdate>()
         var calls = 0
         var cancellations = 0
-        val model = model { _, _ ->
+        val model = model {
             calls++
             if (calls == 1) {
                 try { firstResponse.await() }
@@ -207,7 +203,7 @@ class StartupUpdateCheckTest {
     @Test fun disablingTheAutomaticPreferenceDoesNotCancelARequestAlreadyPromotedByTheUser() = runTest {
         val response = CompletableDeferred<AppUpdate>()
         var calls = 0
-        val model = model { _, _ -> calls++; response.await() }
+        val model = model { calls++; response.await() }
         runCurrent()
         model.checkForUpdates()
         model.setAutomaticChecksEnabled(false)
@@ -217,36 +213,6 @@ class StartupUpdateCheckTest {
         assertFalse(model.state.value.automaticChecksEnabled)
         assertTrue(model.state.value.visible)
         assertEquals(12L, model.state.value.update!!.versionCode)
-    }
-
-    @Test fun aSourceChangeKeepsItsOwnResultWhenAnOldCancelledSourceReturnsLate() = runTest {
-        val preferences = MemoryPreferences()
-        val oldResponse = CompletableDeferred<AppUpdate>()
-        val newResponse = CompletableDeferred<AppUpdate>()
-        var calls = 0
-        val model = model(preferences) { source, onSource ->
-            calls++
-            if (source == UpdateSource.AUTO) withContext(NonCancellable) {
-                val result = oldResponse.await()
-                onSource(UpdateSource.DIRECT)
-                result
-            } else {
-                onSource(source)
-                newResponse.await()
-            }
-        }
-        runCurrent()
-        model.selectSource(UpdateSource.PROXY_PRIMARY)
-        runCurrent()
-        assertEquals(2, calls)
-        assertEquals(UpdateSource.PROXY_PRIMARY.name, preferences.getString("source", null))
-        newResponse.complete(update(14))
-        runCurrent()
-        oldResponse.complete(update(12))
-        runCurrent()
-        assertEquals(14L, model.state.value.update!!.versionCode)
-        assertEquals(UpdateSource.PROXY_PRIMARY, model.state.value.activeSource)
-        assertTrue(model.state.value.visible)
     }
 
     /** In-memory Android preferences; no app settings, timestamps or files are changed. */

@@ -72,8 +72,8 @@ class BackgroundUpdateFlowTest {
     }
 
     private fun createModel(
-        check: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate = { _, _ -> fixtureUpdate() },
-        download: suspend (AppUpdate, UpdateSource, (UpdateSource) -> Unit, (Long, Long) -> Unit) -> File,
+        check: suspend () -> AppUpdate = { fixtureUpdate() },
+        download: suspend (AppUpdate, (Long, Long) -> Unit) -> File,
         canInstall: () -> Boolean = { true },
         installerIntent: Intent = Intent("TEST_INSTALL"),
         permissionIntent: Intent = Intent("TEST_PERMISSION"),
@@ -102,8 +102,7 @@ class BackgroundUpdateFlowTest {
         val installIntent = Intent("INSTALL_NOW")
         var progressCallback: ((Long, Long) -> Unit)? = null
         val model = createModel(
-            download = { _, _, onSource, onProgress ->
-                onSource(UpdateSource.PROXY_PRIMARY)
+            download = { _, onProgress ->
                 progressCallback = onProgress
                 onProgress(1024, 4096)
                 gate.await()
@@ -121,7 +120,6 @@ class BackgroundUpdateFlowTest {
         assertTrue(model.state.value.backgroundDownloading)
         assertTrue(model.state.value.notice.orEmpty().contains("后台静默下载"))
         assertEquals(0.25f, model.state.value.downloadProgress!!, 1e-4f)
-        assertEquals(UpdateSource.PROXY_PRIMARY, model.state.value.activeSource)
 
         model.consumeNotice()
         assertNull(model.state.value.notice)
@@ -149,7 +147,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         var downloadCalls = 0
         val model = createModel(
-            download = { _, _, _, _ ->
+            download = { _, _ ->
                 downloadCalls++
                 gate.await()
             },
@@ -186,7 +184,7 @@ class BackgroundUpdateFlowTest {
         val installIntent = Intent("INSTALL_AFTER_GRANT")
         val permissionIntent = Intent("OPEN_PERMISSION_SETTINGS")
         val model = createModel(
-            download = { _, _, _, _ -> gate.await() },
+            download = { _, _ -> gate.await() },
             canInstall = { allowed },
             installerIntent = installIntent,
             permissionIntent = permissionIntent,
@@ -219,7 +217,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         val installIntent = Intent("INSTALL_ON_RESUME")
         val model = createModel(
-            download = { _, _, _, _ -> gate.await() },
+            download = { _, _ -> gate.await() },
             canInstall = { true },
             installerIntent = installIntent,
         )
@@ -239,7 +237,7 @@ class BackgroundUpdateFlowTest {
 
     @Test fun backgroundDownloadFailureSurfacesQuietNoticeAndReopensOnDemand() = runTest {
         val model = createModel(
-            download = { _, _, _, _ -> throw IOException("连接已中断") },
+            download = { _, _ -> throw IOException("连接已中断") },
         )
         runCurrent()
         model.downloadUpdateInBackground()
@@ -260,8 +258,8 @@ class BackgroundUpdateFlowTest {
         var checkCalls = 0
         val apk = tempApk()
         val model = createModel(
-            check = { _, _ -> checkCalls++; fixtureUpdate() },
-            download = { _, _, _, _ -> apk },
+            check = { checkCalls++; fixtureUpdate() },
+            download = { _, _ -> apk },
             canInstall = { true },
         )
         runCurrent()
@@ -286,7 +284,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         var cancelled = false
         val model = createModel(
-            download = { _, _, _, _ ->
+            download = { _, _ ->
                 try { gate.await() }
                 catch (e: CancellationException) { cancelled = true; throw e }
             },

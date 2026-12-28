@@ -16,20 +16,18 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import javax.net.ssl.HttpsURLConnection
 
-/** Anonymous manifest fetch only. Routing changes transport; the manifest and APK identity stay canonical. */
+/** Anonymous manifest fetch only, always from GitHub's canonical public release endpoint. */
 class UpdateRepository internal constructor(private val connectionFactory: (URI) -> HttpsURLConnection) {
     constructor() : this({ uri -> uri.toURL().openConnection() as HttpsURLConnection })
 
     suspend fun check(
         manifestUrl: String,
         expectedRepository: String,
-        source: UpdateSource = UpdateSource.AUTO,
-        onSource: (UpdateSource) -> Unit = {},
     ): AppUpdate {
         val context = currentCoroutineContext()
         context.ensureActive()
         UpdateManifestCodec.validatedRepository(expectedRepository)
-        val routes = try { UpdateSources.routes(manifestUrl, source) }
+        val canonical = try { UpdateSources.canonical(manifestUrl) }
         catch (_: IllegalArgumentException) { throw IOException("UPDATE_CHECK_URL_INVALID") }
         if (!URI(manifestUrl).path.orEmpty().startsWith("/$expectedRepository/releases/", ignoreCase = true)) {
             throw IOException("UPDATE_CHECK_URL_INVALID")
@@ -39,38 +37,30 @@ class UpdateRepository internal constructor(private val connectionFactory: (URI)
                 context.ensureActive()
                 cancelled()
             }
-            var lastError: IOException? = null
-            for (route in routes) {
-                ensureNotCancelled()
-                onSource(route.source)
-                ensureNotCancelled()
-                try {
-                    val json = fetch(route, ensureNotCancelled)
-                    ensureNotCancelled()
-                    // HTML, damaged metadata and a wrong-repository APK all fail this route too.
-                    return@runInterruptible UpdateManifestCodec.parse(json, expectedRepository)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: InterruptedIOException) {
-                    // An interrupted read can clear the thread flag; never treat it as a failed line.
-                    context.ensureActive()
-                    throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
-                } catch (error: Exception) {
-                    ensureNotCancelled()
-                    lastError = safeFailure(error)
-                }
-            }
             ensureNotCancelled()
-            throw (lastError ?: IOException("UPDATE_CHECK_NO_SOURCE"))
+            try {
+                val json = fetch(canonical, ensureNotCancelled)
+                ensureNotCancelled()
+                // HTML, damaged metadata and a wrong-repository APK all fail validation.
+                UpdateManifestCodec.parse(json, expectedRepository)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: InterruptedIOException) {
+                // An interrupted read can clear the thread flag; never report it as a network failure.
+                context.ensureActive()
+                throw InterruptedIOException("UPDATE_CHECK_CANCELLED")
+            } catch (error: Exception) {
+                ensureNotCancelled()
+                throw safeFailure(error)
+            }
         }
     }
 
-    private fun fetch(route: UpdateRoute, ensureNotCancelled: () -> Unit): String {
-        var uri = transportUri(route.url)
-        val direct = route.source == UpdateSource.DIRECT
-        val budgetMillis = if (direct) 8_000L else 15_000L
-        val connectLimit = if (direct) 3_000 else 5_000
-        val readLimit = if (direct) 4_000 else 7_000
+    private fun fetch(canonicalUrl: String, ensureNotCancelled: () -> Unit): String {
+        var uri = transportUri(canonicalUrl)
+        val budgetMillis = 8_000L
+        val connectLimit = 3_000
+        val readLimit = 4_000
         val deadline = System.nanoTime() + budgetMillis * 1_000_000L
         repeat(6) { redirects ->
             ensureNotCancelled()

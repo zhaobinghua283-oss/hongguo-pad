@@ -3,31 +3,15 @@ package com.hongguo.android
 import java.net.URI
 import java.util.Locale
 
-enum class UpdateSource(val label: String) {
-    AUTO("自动切换"),
-    DIRECT("主线路"),
-    PROXY_PRIMARY("加速线路 1"),
-    PROXY_BACKUP("加速线路 2"),
-}
-
-data class UpdateRoute(val source: UpdateSource, val url: String)
-
-/** Only public GitHub release resources can be wrapped; manifest URLs always remain canonical. */
+/**
+ * 更新只走 GitHub 官方发布通道：清单和安装包必须是 github.com 的 release 地址，
+ * 仅允许跳转到 GitHub 自己的签名资源域名。不再内置第三方加速镜像或手动线路。
+ */
 object UpdateSources {
-    private val proxyHosts = mapOf(
-        UpdateSource.PROXY_PRIMARY to "gh-proxy.com",
-        UpdateSource.PROXY_BACKUP to "ghfast.top",
-    )
     private val assetHosts = setOf("release-assets.githubusercontent.com", "objects.githubusercontent.com")
 
-    fun routes(canonicalUrl: String, source: UpdateSource): List<UpdateRoute> {
-        canonicalUri(canonicalUrl)
-        val sources = if (source == UpdateSource.AUTO)
-            listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP) else listOf(source)
-        return sources.map { choice ->
-            UpdateRoute(choice, proxyHosts[choice]?.let { "https://$it/$canonicalUrl" } ?: canonicalUrl)
-        }
-    }
+    /** 校验并返回唯一的官方更新地址。 */
+    fun canonical(canonicalUrl: String): String = canonicalUri(canonicalUrl).toString()
 
     fun checkedTransportUri(raw: String): URI {
         val uri = secureUri(raw)
@@ -35,26 +19,12 @@ object UpdateSources {
         when {
             host == "github.com" -> canonicalUri(raw)
             host in assetHosts -> Unit // GitHub asset redirects contain an expiring signed query.
-            host in proxyHosts.values -> {
-                // Mirrors forward either a canonical GitHub release URL or, as gh-proxy does for release
-                // assets, a signed asset URL wrapped in the mirror with its expiring query preserved.
-                val embedded = uri.rawPath.removePrefix("/")
-                val target = try { URI(embedded) } catch (_: Exception) { throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID") }
-                when (target.host?.lowercase(Locale.ROOT)) {
-                    "github.com" -> {
-                        require(uri.rawQuery == null) { "UPDATE_SOURCE_URL_INVALID" }
-                        canonicalUri(embedded)
-                    }
-                    in assetHosts -> secureUri(embedded)
-                    else -> throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID")
-                }
-            }
             else -> throw IllegalArgumentException("UPDATE_SOURCE_URL_INVALID")
         }
         return uri
     }
 
-    /** Android URI.resolve can collapse the embedded https:// path used by public proxy redirects. */
+    /** Relative redirects are resolved manually because Android's URI.resolve drops path details. */
     fun resolveRedirect(current: URI, location: String): URI {
         val target = try {
             when {

@@ -57,11 +57,10 @@ class BackgroundUpdateUiTest {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T = UpdateViewModel(
                     application = app,
                     preferences = prefs,
-                    checkManifest = { _, _ -> update },
+                    checkManifest = { update },
                     installedVersionCode = 1L,
                     deviceSdk = 36,
-                    downloadApk = { _, _, onSource, onProgress ->
-                        onSource(UpdateSource.PROXY_PRIMARY)
+                    downloadApk = { _, onProgress ->
                         onProgress(512 * 1024, 1024 * 1024)
                         downloadGate.await()
                     },

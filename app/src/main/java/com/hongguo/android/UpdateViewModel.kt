@@ -34,18 +34,16 @@ data class UpdateUiState(
     val error: String? = null,
     val status: String = "",
     val installPermissionRequired: Boolean = false,
-    val source: UpdateSource = UpdateSource.AUTO,
-    val activeSource: UpdateSource? = null,
     val automaticChecksEnabled: Boolean = true,
 )
 
 class UpdateViewModel internal constructor(
     application: Application,
     private val preferences: SharedPreferences,
-    private val checkManifest: suspend (UpdateSource, (UpdateSource) -> Unit) -> AppUpdate,
+    private val checkManifest: suspend () -> AppUpdate,
     private val installedVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
     private val deviceSdk: Int = Build.VERSION.SDK_INT,
-    private val downloadApk: (suspend (AppUpdate, UpdateSource, (UpdateSource) -> Unit, (Long, Long) -> Unit) -> File)? = null,
+    private val downloadApk: (suspend (AppUpdate, (Long, Long) -> Unit) -> File)? = null,
     private val canInstallPackages: (() -> Boolean)? = null,
     private val createInstallerIntent: ((File) -> Intent)? = null,
     private val createPermissionIntent: (() -> Intent)? = null,
@@ -54,17 +52,17 @@ class UpdateViewModel internal constructor(
     constructor(application: Application) : this(
         application,
         application.getSharedPreferences("app_updates", 0),
-        { source, onSource ->
+        {
             // 自编译版本没有官方更新清单：直接说明，不去连一个不存在的地址。
             if (BuildConfig.UPDATE_MANIFEST_URL.isBlank()) throw java.io.IOException("UPDATE_SELF_BUILD")
-            UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY, source, onSource)
+            UpdateRepository().check(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.UPDATE_REPOSITORY)
         },
     )
 
     private val installer = UpdateInstaller(application)
-    private val mutableState = MutableStateFlow(UpdateUiState(source = runCatching {
-        UpdateSource.valueOf(preferences.getString("source", UpdateSource.AUTO.name).orEmpty())
-    }.getOrDefault(UpdateSource.AUTO), automaticChecksEnabled = preferences.getBoolean("automatic_checks", true)))
+    private val mutableState = MutableStateFlow(UpdateUiState(
+        automaticChecksEnabled = preferences.getBoolean("automatic_checks", true),
+    ))
     val state = mutableState.asStateFlow()
     private var checkingJob: Job? = null
     private var downloadJob: Job? = null
@@ -127,17 +125,6 @@ class UpdateViewModel internal constructor(
         check(true)
     }
 
-    fun selectSource(source: UpdateSource) {
-        if (state.value.downloading || installJob?.isActive == true || source == state.value.source) return
-        val recheck = state.value.checking || state.value.update == null
-        ++checkVersion
-        checkingJob?.cancel()
-        preferences.edit().putString("source", source.name).apply()
-        mutableState.update { it.copy(source = source, activeSource = null, checking = false, error = null,
-            status = "已选择${source.label}") }
-        if (recheck) check(true)
-    }
-
     private fun check(manual: Boolean) {
         if (state.value.checking) {
             // A manual tap makes the already-running startup request visible. Do not cancel
@@ -150,17 +137,13 @@ class UpdateViewModel internal constructor(
         }
         checkingJob?.cancel()
         val version = ++checkVersion
-        val source = state.value.source
         checkWasRequestedManually = manual
         mutableState.update { it.copy(visible = manual, checking = true, update = null,
             downloadedFile = null, pendingAutoInstall = false, backgroundDownloading = false,
-            error = null, status = "正在检查更新…", installPermissionRequired = false, activeSource = null) }
+            error = null, status = "正在检查更新…", installPermissionRequired = false) }
         checkingJob = viewModelScope.launch {
             try {
-                val update = checkManifest(source) { active ->
-                    if (version == checkVersion) mutableState.update { it.copy(activeSource = active,
-                        status = "正在通过${active.label}检查更新…") }
-                }
+                val update = checkManifest()
                 if (version != checkVersion) return@launch
                 val newer = update.isNewerThan(installedVersionCode)
                 val supported = update.minSdk <= deviceSdk
@@ -217,7 +200,6 @@ class UpdateViewModel internal constructor(
             return
         }
         val version = ++downloadVersion
-        val source = state.value.source
         downloadJob?.cancel()
         mutableState.update {
             it.copy(
@@ -235,15 +217,6 @@ class UpdateViewModel internal constructor(
         }
         downloadJob = viewModelScope.launch {
             try {
-                val onSource: (UpdateSource) -> Unit = { active ->
-                    if (version == downloadVersion) mutableState.update {
-                        it.copy(
-                            activeSource = active,
-                            downloadProgress = 0f,
-                            status = "正在通过${active.label}下载更新…",
-                        )
-                    }
-                }
                 val onProgress: (Long, Long) -> Unit = { done, total ->
                     if (version == downloadVersion) mutableState.update {
                         it.copy(
@@ -251,8 +224,8 @@ class UpdateViewModel internal constructor(
                         )
                     }
                 }
-                val file = downloadApk?.invoke(update, source, onSource, onProgress)
-                    ?: installer.download(update, source, onSource = onSource, onProgress = onProgress)
+                val file = downloadApk?.invoke(update, onProgress)
+                    ?: installer.download(update, onProgress = onProgress)
                 if (version != downloadVersion) return@launch
                 val allowed = hasInstallPermission()
                 mutableState.update {
@@ -412,10 +385,10 @@ private fun updateFailure(error: Throwable): String {
     val causes = generateSequence(error) { it.cause }.take(6).toList()
     return when {
         causes.any { it.message == "UPDATE_SELF_BUILD" } -> "自编译版本不走应用内更新，有新版本请重新安装 APK。"
-        causes.any { it.message == "UPDATE_CHECK_TIMEOUT" } -> "当前线路连接超时，可切换加速线路后重试。"
+        causes.any { it.message == "UPDATE_CHECK_TIMEOUT" } -> "连接更新服务超时，请检查网络后重试。"
         causes.any { it.message.orEmpty().startsWith("UPDATE_MANIFEST_") || it.message.orEmpty().startsWith("UPDATE_APK_") } ->
-            "更新信息校验失败，请切换线路或稍后重试。"
-        causes.any { it.message.orEmpty().startsWith("UPDATE_CHECK_") } -> "更新线路暂不可用，请切换其他线路或稍后重试。"
+            "更新信息校验失败，请稍后重试。"
+        causes.any { it.message.orEmpty().startsWith("UPDATE_CHECK_") } -> "更新服务暂时不可用，请检查网络后重试。"
         causes.any { it is SocketTimeoutException } -> "连接超时，请检查网络后重试。"
         causes.any { it is UnknownHostException || it is SSLException } -> "无法连接更新服务，请检查网络或稍后重试。"
         else -> {

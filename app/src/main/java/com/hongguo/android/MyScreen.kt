@@ -1626,7 +1626,7 @@ private fun CacheItemRow(
     }
 }
 
-/** 关于软件: 品牌版本卡 + 检查更新 / 启动查新 / 更新线路 + 开源许可. */
+/** 关于软件: 品牌版本卡 + 检查更新 / 启动查新 + 开源许可. */
 @Composable
 internal fun AboutSoftwareScreen(
     updateState: UpdateUiState,
@@ -1771,34 +1771,6 @@ internal fun AboutSoftwareScreen(
                     tag = "settings_auto_update",
                     onChange = updateModel::setAutomaticChecksEnabled,
                 )
-
-                HorizontalDivider(
-                    color = Line.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("about_update_source")
-                        .clickable(enabled = !updateState.downloading) {
-                            val entries = UpdateSource.entries
-                            val next = entries[(entries.indexOf(updateState.source) + 1) % entries.size]
-                            updateModel.selectSource(next)
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("更新线路", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(updateState.source.label, color = AccentInk, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Icon(AppIcons.ChevronRight, null, Modifier.size(16.dp), tint = Muted)
-                    }
-                }
             }
         }
         val playbackConfig by PlaybackConfigManager.status.collectAsStateWithLifecycle()

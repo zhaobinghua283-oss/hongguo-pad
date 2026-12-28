@@ -48,8 +48,6 @@ class UpdateInstaller(context: Context) {
 
     suspend fun download(
         update: AppUpdate,
-        source: UpdateSource = UpdateSource.AUTO,
-        onSource: (UpdateSource) -> Unit = {},
         onProgress: (Long, Long) -> Unit,
     ): File {
         val coroutine = currentCoroutineContext()
@@ -65,7 +63,7 @@ class UpdateInstaller(context: Context) {
                     locked = FILE_LOCK.tryLock(200, TimeUnit.MILLISECONDS)
                     checkCancelled()
                 }
-                downloadBlocking(update, source, onSource, onProgress, checkCancelled)
+                downloadBlocking(update, onProgress, checkCancelled)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: InterruptedException) {
@@ -82,13 +80,11 @@ class UpdateInstaller(context: Context) {
 
     private fun downloadBlocking(
         update: AppUpdate,
-        source: UpdateSource,
-        onSource: (UpdateSource) -> Unit,
         onProgress: (Long, Long) -> Unit,
         checkCancelled: () -> Unit,
     ): File {
         UpdateArtifactChecks.validateMetadata(update.sizeBytes, update.sha256)
-        val routes = try { UpdateSources.routes(update.apkUrl, source) }
+        val url = try { UpdateSources.canonical(update.apkUrl) }
         catch (_: IllegalArgumentException) { throw UpdateInstallException("更新下载地址无效") }
         validateUpdateVersion(update)
         val directory = updatesDirectory()
@@ -116,57 +112,49 @@ class UpdateInstaller(context: Context) {
                 throw error
             }
         }
-        return UpdateRouteExecutor.execute(routes, checkCancelled, onRoute = { route ->
-            onSource(route.source)
-            onProgress(0, update.sizeBytes)
-        }) { route ->
-            val temporary = File.createTempFile("update-", ".part.apk", directory)
+        onProgress(0, update.sizeBytes)
+        val temporary = File.createTempFile("update-", ".part.apk", directory)
+        try {
             try {
-                try {
-                    transfer(route, temporary, update.sizeBytes, onProgress, checkCancelled)
-                    checkCancelled()
-                    UpdateArtifactChecks.verify(temporary, update.sizeBytes, update.sha256, checkCancelled)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    checkCancelled()
-                    // Some stream implementations clear the interrupt flag while reporting cancellation.
-                    // SocketTimeoutException is retryable, but a plain interrupted IO must never switch routes.
-                    if (error is InterruptedIOException && error !is SocketTimeoutException) {
-                        throw CancellationException("更新下载已取消")
-                    }
-                    // Changing the network source cannot fix storage permissions or insufficient disk.
-                    val message = error.message.orEmpty()
-                    if (message.contains(Regex("ENOSPC|no space|EACCES|permission denied|EROFS|read-only file system", RegexOption.IGNORE_CASE))) throw error
-                    throw RetryUpdateRoute(error)
-                }
-                // A matching digest with a different identity/signature means the release itself is bad.
-                // Such failures and local commit errors stop; they never fall back to an unchecked APK.
-                validateArchive(temporary, update)
+                transfer(url, temporary, update.sizeBytes, onProgress, checkCancelled)
                 checkCancelled()
-                Files.move(temporary.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                VERIFIED[final.canonicalPath] = update
-                onProgress(update.sizeBytes, update.sizeBytes)
-                final
-            } finally {
-                temporary.delete()
+                UpdateArtifactChecks.verify(temporary, update.sizeBytes, update.sha256, checkCancelled)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: InterruptedIOException) {
+                // Some stream implementations clear the interrupt flag while reporting cancellation.
+                checkCancelled()
+                if (error !is SocketTimeoutException) throw CancellationException("更新下载已取消")
+                throw error
+            } catch (error: Exception) {
+                checkCancelled()
+                throw error
             }
+            // A matching digest with a different identity/signature means the release itself is bad.
+            validateArchive(temporary, update)
+            checkCancelled()
+            Files.move(temporary.toPath(), final.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            VERIFIED[final.canonicalPath] = update
+            onProgress(update.sizeBytes, update.sizeBytes)
+            return final
+        } finally {
+            temporary.delete()
         }
     }
 
     private fun transfer(
-        route: UpdateRoute,
+        url: String,
         destination: File,
         expectedSize: Long,
         onProgress: (Long, Long) -> Unit,
         checkCancelled: () -> Unit,
     ) {
-        var current = UpdateArtifactChecks.checkedUrl(route.url)
+        var current = UpdateArtifactChecks.checkedUrl(url)
         for (redirects in 0..MAX_REDIRECTS) {
             checkCancelled()
             val connection = current.toURL().openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
-            connection.connectTimeout = if (route.source == UpdateSource.DIRECT) 5_000 else 8_000
+            connection.connectTimeout = 5_000
             connection.readTimeout = 5_000
             connection.requestMethod = "GET"
             // Fixed public-download headers only; API keys/cookies from the media core are never used.
@@ -372,41 +360,6 @@ internal object UpdateArtifactChecks {
             val value = byte.toInt() and 0xff
             append(alphabet[value ushr 4]); append(alphabet[value and 15])
         } }
-    }
-}
-
-/** Only explicitly retryable network/content failures move to a different route. */
-internal class RetryUpdateRoute(val failure: Exception) : Exception("Update route failed")
-
-/** Pure blocking seam; the caller already runs inside cancellable Dispatchers.IO. */
-internal object UpdateRouteExecutor {
-    fun <T> execute(
-        routes: List<UpdateRoute>,
-        checkCancelled: () -> Unit = {},
-        onRoute: (UpdateRoute) -> Unit = {},
-        attempt: (UpdateRoute) -> T,
-    ): T {
-        var lastFailure: Exception? = null
-        for (route in routes) {
-            checkCancelled()
-            onRoute(route)
-            checkCancelled()
-            try {
-                val result = attempt(route)
-                checkCancelled()
-                return result
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (retry: RetryUpdateRoute) {
-                checkCancelled()
-                if (retry.failure is CancellationException) throw retry.failure
-                if (retry.failure is InterruptedIOException && retry.failure !is SocketTimeoutException) {
-                    throw CancellationException("更新下载已取消")
-                }
-                lastFailure = retry.failure
-            }
-        }
-        throw lastFailure ?: UpdateInstallException("没有可用的更新下载线路")
     }
 }
 

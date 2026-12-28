@@ -57,7 +57,7 @@ class UpdateHttpTest {
             FakeHttps(signedAsset, 200, manifest),
         )
         val seen = mutableListOf<URI>()
-        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }.check(manifestUrl, repository, UpdateSource.DIRECT)
+        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }.check(manifestUrl, repository)
         assertEquals(3L, update.versionCode)
         assertEquals(listOf("github.com", "github.com", "release-assets.githubusercontent.com"), seen.map { it.host })
         connections.forEach {
@@ -66,14 +66,18 @@ class UpdateHttpTest {
             assertNull(it.getRequestProperty("Cookie"))
             assertFalse(it.instanceFollowRedirects)
         }
+        // Direct GitHub fetches keep a short, bounded timeout budget.
+        assertTrue(connections[0].connectTimeout in 1..3_000)
+        assertTrue(connections[0].readTimeout in 1..4_000)
     }
 
     @Test fun rejectsDowngradeAndUnknownRedirectHostsBeforeOpeningSecondConnection() = runBlocking {
-        listOf("http://github.com/file.json", "https://untrusted.invalid/file.json").forEach { location ->
+        listOf("http://github.com/file.json", "https://untrusted.invalid/file.json",
+            "https://gh-proxy.com/$manifestUrl", "https://ghfast.top/$manifestUrl").forEach { location ->
             var calls = 0
             val connection = FakeHttps(manifestUrl, 302, location = location)
             try {
-                UpdateRepository { calls++; connection }.check(manifestUrl, repository, UpdateSource.DIRECT)
+                UpdateRepository { calls++; connection }.check(manifestUrl, repository)
                 fail("Unsafe redirect must fail")
             } catch (error: IOException) { assertEquals("UPDATE_CHECK_URL_INVALID", error.message) }
             assertEquals(1, calls)
@@ -87,7 +91,7 @@ class UpdateHttpTest {
             UpdateRepository { uri ->
                 calls++
                 FakeHttps(uri.toString(), 302, location = "https://github.com/$repository/releases/download/v0.3.0/update.json")
-            }.check(manifestUrl, repository, UpdateSource.DIRECT)
+            }.check(manifestUrl, repository)
             fail("Redirect cycle must fail")
         } catch (error: IOException) { assertEquals("UPDATE_CHECK_REDIRECT_LIMIT", error.message) }
         assertEquals(6, calls)
@@ -97,7 +101,7 @@ class UpdateHttpTest {
         val body = ByteArray(UpdateManifestCodec.MAX_MANIFEST_BYTES + 1) { ' '.code.toByte() }
         val connection = FakeHttps(manifestUrl, 200, body, declaredLength = -1)
         try {
-            UpdateRepository { connection }.check(manifestUrl, repository, UpdateSource.DIRECT)
+            UpdateRepository { connection }.check(manifestUrl, repository)
             fail("Oversized unknown-length response must fail")
         } catch (error: IOException) { assertEquals("UPDATE_MANIFEST_TOO_LARGE", error.message) }
         assertTrue(connection.closed)
@@ -106,10 +110,10 @@ class UpdateHttpTest {
     @Test fun acceptsExactBodyLimitAndRejectsInvalidUtf8() = runBlocking {
         val padding = ByteArray(UpdateManifestCodec.MAX_MANIFEST_BYTES - manifest.size) { ' '.code.toByte() }
         val valid = FakeHttps(manifestUrl, 200, manifest + padding, declaredLength = -1)
-        assertEquals(3L, UpdateRepository { valid }.check(manifestUrl, repository, UpdateSource.DIRECT).versionCode)
+        assertEquals(3L, UpdateRepository { valid }.check(manifestUrl, repository).versionCode)
         val invalid = FakeHttps(manifestUrl, 200, byteArrayOf(0xC3.toByte(), 0x28))
         try {
-            UpdateRepository { invalid }.check(manifestUrl, repository, UpdateSource.DIRECT)
+            UpdateRepository { invalid }.check(manifestUrl, repository)
             fail("Malformed UTF-8 must fail")
         } catch (error: IOException) { assertEquals("UPDATE_MANIFEST_ENCODING_INVALID", error.message) }
     }
@@ -117,7 +121,7 @@ class UpdateHttpTest {
     @Test fun httpFailureIsPreservedAsSafeStableError() = runBlocking {
         val connection = FakeHttps(manifestUrl, 404)
         try {
-            UpdateRepository { connection }.check(manifestUrl, repository, UpdateSource.DIRECT)
+            UpdateRepository { connection }.check(manifestUrl, repository)
             fail("HTTP error must fail")
         } catch (error: IOException) {
             assertStableUpdateError(error, "UPDATE_CHECK_HTTP_404")
@@ -125,44 +129,34 @@ class UpdateHttpTest {
         assertTrue(connection.closed)
     }
 
-    @Test fun autoFallsBackFromHttpFailureAndReportsTheActiveTransport() = runBlocking {
-        val primary = "https://gh-proxy.com/$manifestUrl"
-        val connections = listOf(FakeHttps(manifestUrl, 503), FakeHttps(primary, 200, manifest))
-        val seen = mutableListOf<URI>()
-        val sources = mutableListOf<UpdateSource>()
-        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }
-            .check(manifestUrl, repository, UpdateSource.AUTO) { sources.add(it) }
-        assertEquals(3L, update.versionCode)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY), sources)
-        assertEquals(listOf("github.com", "gh-proxy.com"), seen.map { it.host })
-        connections.forEach {
-            assertTrue(it.closed)
-            assertNull(it.getRequestProperty("Authorization"))
-            assertNull(it.getRequestProperty("Cookie"))
-        }
-        assertTrue(connections[0].connectTimeout in 1..3_000)
-        assertTrue(connections[0].readTimeout in 1..4_000)
-        assertTrue(connections[1].connectTimeout in 1..5_000)
-        assertTrue(connections[1].readTimeout in 1..7_000)
-    }
-
-    @Test fun timeoutAndHtmlDoNotPreventBackupManifestValidation() = runBlocking {
-        val connections = listOf(
-            FakeHttps(manifestUrl, 200, responseAction = { throw SocketTimeoutException("synthetic timeout") }),
-            FakeHttps("https://gh-proxy.com/$manifestUrl", 200, "<html>temporary proxy page</html>".toByteArray()),
-            FakeHttps("https://ghfast.top/$manifestUrl", 200, manifest),
-        )
+    @Test fun aFailedGithubRequestFailsWithoutTryingAnyMirror() = runBlocking {
         var calls = 0
-        val sources = mutableListOf<UpdateSource>()
-        val update = UpdateRepository { connections[calls++] }
-            .check(manifestUrl, repository, UpdateSource.AUTO) { sources.add(it) }
-        assertEquals(3L, update.versionCode)
-        assertEquals(3, calls)
-        assertEquals(listOf(UpdateSource.DIRECT, UpdateSource.PROXY_PRIMARY, UpdateSource.PROXY_BACKUP), sources)
-        assertTrue(connections.all { it.closed })
+        try {
+            UpdateRepository { calls++; FakeHttps(manifestUrl, 503) }.check(manifestUrl, repository)
+            fail("There is no fallback channel any more")
+        } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_HTTP_503") }
+        assertEquals(1, calls)
     }
 
-    @Test fun invalidMetadataIsAFailedRouteEvenWhenHttpWasSuccessful() = runBlocking {
+    @Test fun timeoutIsReportedAsAStableError() = runBlocking {
+        val connection = FakeHttps(manifestUrl, 200, responseAction = { throw SocketTimeoutException("synthetic timeout") })
+        try {
+            UpdateRepository { connection }.check(manifestUrl, repository)
+            fail("Timeout must fail")
+        } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_TIMEOUT") }
+        assertTrue(connection.closed)
+    }
+
+    @Test fun htmlBodyIsRejectedAsInvalidManifestInsteadOfBeingParsed() = runBlocking {
+        val connection = FakeHttps(manifestUrl, 200, "<html>temporary error page</html>".toByteArray())
+        try {
+            UpdateRepository { connection }.check(manifestUrl, repository)
+            fail("HTML must never be accepted as a manifest")
+        } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_MANIFEST_INVALID_JSON") }
+        assertTrue(connection.closed)
+    }
+
+    @Test fun invalidMetadataFailsEvenWhenHttpWasSuccessful() = runBlocking {
         val badBodies = listOf(
             manifest.toString(Charsets.UTF_8).replace("a".repeat(64), "g".repeat(64)).toByteArray(),
             manifest.toString(Charsets.UTF_8).replace("com.hongguo.pad", "com.example.other").toByteArray(),
@@ -170,84 +164,17 @@ class UpdateHttpTest {
         )
         badBodies.forEach { bad ->
             var calls = 0
-            val update = UpdateRepository { uri ->
-                calls++
-                FakeHttps(uri.toString(), 200, if (calls == 1) bad else manifest)
-            }.check(manifestUrl, repository, UpdateSource.AUTO)
-            assertEquals(3L, update.versionCode)
-            assertEquals(2, calls)
-        }
-    }
-
-    @Test fun manualProxyDoesNotTryOtherRoutesAfterFailure() = runBlocking {
-        var calls = 0
-        val sources = mutableListOf<UpdateSource>()
-        try {
-            UpdateRepository { uri ->
-                calls++
-                assertEquals("gh-proxy.com", uri.host)
-                FakeHttps(uri.toString(), 502)
-            }.check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY) { sources.add(it) }
-            fail("A failed manual route must fail")
-        } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_HTTP_502") }
-        assertEquals(1, calls)
-        assertEquals(listOf(UpdateSource.PROXY_PRIMARY), sources)
-    }
-
-    @Test fun rejectsProxyRedirectToAnArbitraryNestedTargetBeforeNextConnection() = runBlocking {
-        listOf(
-            "https://gh-proxy.com/https://untrusted.invalid/update.json",
-            "https://ghfast.top/https://untrusted.invalid/update.json",
-            "https://gh-proxy.com/$manifestUrl?forward=elsewhere",
-        ).forEach { location ->
-            var calls = 0
             try {
-                UpdateRepository { uri ->
-                    calls++
-                    FakeHttps(uri.toString(), 302, location = location)
-                }.check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY)
-                fail("Unapproved nested redirect must fail")
-            } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_URL_INVALID") }
+                UpdateRepository { uri -> calls++; FakeHttps(uri.toString(), 200, bad) }.check(manifestUrl, repository)
+                fail("Invalid metadata must fail")
+            } catch (_: IOException) { }
             assertEquals(1, calls)
         }
     }
 
-    @Test fun proxyCanRedirectToApprovedSignedGithubAssetWithoutAuth() = runBlocking {
-        val primary = "https://gh-proxy.com/$manifestUrl"
-        val asset = "https://release-assets.githubusercontent.com/release-asset/update.json?signature=synthetic-test-value"
-        val connections = listOf(FakeHttps(primary, 302, location = asset), FakeHttps(asset, 200, manifest))
-        var calls = 0
-        val update = UpdateRepository { connections[calls++] }.check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY)
-        assertEquals(3L, update.versionCode)
-        assertEquals(2, calls)
-        connections.forEach {
-            assertNull(it.getRequestProperty("Authorization"))
-            assertNull(it.getRequestProperty("Cookie"))
-        }
-    }
-
-    @Test fun proxyCanRedirectToItsOwnWrappedSignedGithubAsset() = runBlocking {
-        // gh-proxy answers the manifest request with 302 to a mirror-wrapped signed asset URL.
-        val primary = "https://gh-proxy.com/$manifestUrl"
-        val wrapped = "https://gh-proxy.com/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json?sp=r&sv=2018-11-09&sig=synthetic-test-value"
-        val connections = listOf(FakeHttps(primary, 302, location = wrapped), FakeHttps(wrapped, 200, manifest))
-        val seen = mutableListOf<URI>()
-        val update = UpdateRepository { uri -> seen.add(uri); connections[seen.lastIndex] }
-            .check(manifestUrl, repository, UpdateSource.PROXY_PRIMARY)
-        assertEquals(3L, update.versionCode)
-        assertEquals(listOf("gh-proxy.com", "gh-proxy.com"), seen.map { it.host })
-        assertEquals("/https://release-assets.githubusercontent.com/github-production-release-asset/1/2/update.json", seen[1].rawPath)
-        assertEquals("sp=r&sv=2018-11-09&sig=synthetic-test-value", seen[1].rawQuery)
-        connections.forEach {
-            assertNull(it.getRequestProperty("Authorization"))
-            assertNull(it.getRequestProperty("Cookie"))
-        }
-    }
-
-    @Test fun coroutineCancellationWithClearedThreadFlagNeverFallsBack() = runBlocking {
+    @Test fun coroutineCancellationWithClearedThreadFlagStopsTheCheck() = runBlocking {
         withTimeout(5_000) {
             val entered = CompletableDeferred<Unit>()
-            val sources = mutableListOf<UpdateSource>()
             var calls = 0
             val connection = FakeHttps(manifestUrl, 200, responseAction = {
                 entered.complete(Unit)
@@ -260,25 +187,23 @@ class UpdateHttpTest {
                 }
             })
             val job = launch {
-                UpdateRepository { calls++; connection }.check(manifestUrl, repository, UpdateSource.AUTO) { sources.add(it) }
+                UpdateRepository { calls++; connection }.check(manifestUrl, repository)
             }
             try { withTimeout(3_000) { entered.await() } }
             finally { job.cancelAndJoin() }
             assertTrue(job.isCancelled)
             assertEquals(1, calls)
-            assertEquals(listOf(UpdateSource.DIRECT), sources)
             assertTrue(connection.closed)
         }
     }
 
-    @Test fun manifestRepositoryMustMatchExpectedRepositoryBeforeOpeningAnyRoute() = runBlocking {
+    @Test fun manifestRepositoryMustMatchExpectedRepositoryBeforeOpeningAnyConnection() = runBlocking {
         var calls = 0
         try {
             UpdateRepository { calls++; FakeHttps(manifestUrl, 200, manifest) }
-                .check("https://github.com/other-owner/other-app/releases/latest/download/update.json", repository, UpdateSource.AUTO)
+                .check("https://github.com/other-owner/other-app/releases/latest/download/update.json", repository)
             fail("A foreign canonical manifest must fail")
         } catch (error: IOException) { assertStableUpdateError(error, "UPDATE_CHECK_URL_INVALID") }
         assertEquals(0, calls)
     }
-
 }
