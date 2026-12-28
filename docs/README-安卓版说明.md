@@ -8,14 +8,14 @@
 
 | 项 | 内容 |
 |---|---|
-| 安装包 | `out/1.3.1/hongguo-pad-1.3.1.apk`（19.38 MB，最新版；1.2.0–1.2.4 的包在 `out/1.2.x/`，1.1.0 及更早的包在 `out/`） |
+| 安装包 | `out/1.3.2/hongguo-pad-1.3.2.apk`（19.36 MB，最新版；1.2.0–1.2.4 的包在 `out/1.2.x/`，1.1.0 及更早的包在 `out/`） |
 | 包名 | `com.hongguo.pad`（可以和原版 `com.hongguo.android` 同时装，互不冲突） |
-| 版本 | versionCode 131 / versionName `1.3.1-pad`（云端发版验证版，功能同 1.3.0） |
+| 版本 | versionCode 132 / versionName `1.3.2-pad`（更新通道精简：只留 GitHub 直连自动检测） |
 | 系统要求 | Android 8.0（API 26）及以上，手机 / 平板 / 折叠屏通用 |
 | 签名 | 自签 v2 方案，证书 `CN=Hongguo Pad`，SHA-256 `8c11f6d7…4b717` |
-| SHA-256 | `8a949fb5a1351da92c79be64ba24d663daa839ffa5a4f1f1725e8e2d8754b10b` |
+| SHA-256 | `c8c9cde22b2f1a6a0c18e4d9fc2cd7894c2c8a253d3b0c94468c75c9bc8e4544` |
 | 源码 | `hongguo-pad-src/`（完整可编译工程），公开仓库 https://github.com/zhaobinghua283-oss/hongguo-pad |
-| 应用内更新 | 已接入，详见 `out/更新通道与发布说明.md` |
+| 应用内更新 | 已接入，只走 GitHub 直连自动检测（1.3.2 起移除镜像线路与手动选线路），详见 `out/更新通道与发布说明.md` |
 | 改动补丁 | `out/1.3.0/更新说明-1.3.0.md`（本版说明）；`out/1.2.4/更新说明-1.2.4.md`；`out/1.2.3/更新说明-1.2.3.md`、`out/1.2.2/更新说明-1.2.2.md`、`out/1.2.1/更新说明-1.2.1.md` 及各自 `.patch`；`out/pad-download-1.1.0.patch`（1.0.3 → 1.1.0）；`out/pad-adaptation.patch`（1.0.0 大屏适配） |
 | 开发问题记录 | `out/开发问题与解决方案记录.md`（1.0.0–1.3.0 全部踩坑 + 已实行方案 + 后续追加模板；公开仓库 `docs/开发问题与解决方案记录.md`） |
 
@@ -237,9 +237,9 @@ private fun Activity.isTabletSized(): Boolean {
 
 2026-12-16 起已经接上自建更新通道，**不需要 VPS**：GitHub 免费公开仓库 https://github.com/zhaobinghua283-oss/hongguo-pad 放源码和 Releases，App 通过 HTTPS 读取 `releases/latest/download/update.json` 检查新版本。
 
-- 当前最新版：**1.3.1-pad**（versionCode 131，功能同 1.3.0，为 GitHub Actions 云端发版验证版；含 1.2.0–1.3.0 的全部改动），首次请手动装 `out/1.3.1/hongguo-pad-1.3.1.apk`；1.2.0–1.3.1 的逐版改动见 `out/1.2.0`、`out/1.2.1`、`out/1.2.2`、`out/1.2.3`、`out/1.2.4`、`out/1.3.0`、`out/1.3.1` 下的 `更新说明-*.md`；
+- 当前最新版：**1.3.2-pad**（versionCode 132，更新通道精简：只保留 GitHub 直连自动检测，移除 gh-proxy / ghfast.top 镜像与手动选线路；含 1.2.0–1.3.1 的全部改动），首次请手动装 `out/1.3.2/hongguo-pad-1.3.2.apk`；1.2.0–1.3.2 的逐版改动见 `out/1.2.0`、`out/1.2.1`、`out/1.2.2`、`out/1.2.3`、`out/1.2.4`、`out/1.3.0`、`out/1.3.1`、`out/1.3.2` 下的 `更新说明-*.md`；
 - 以后有新版本：App 启动时自动检查（可在「我的 → 关于软件 → 启动时检查更新」关闭），或手动点「我的 → 关于软件 → 检查更新」；
-- 下载按「GitHub 直连 → gh-proxy.com → ghfast.top」自动切换线路，完成后校验大小、SHA-256、包名、版本号、签名证书，再交给系统安装；
+- **1.3.2 起**：下载只走 GitHub 直连（不再有镜像线路与手动选线路，实测镜像长期不可用）；完成后校验大小、SHA-256、包名、版本号、签名证书，再交给系统安装；
 - **1.2.3 修复**：此前加速线路做清单检查时会被 GitHub 签名资源跳转拦下（下载 APK 不受影响），1.2.3 起加速线路检查、下载都正常（实测见 `out/更新通道与发布说明.md` 的 v1.2.3 记录）；1.2.1 / 1.2.2 旧版若「检查更新」提示失败，手动装一次 1.2.3 即可；
 - 首次安装会要求授予「安装未知应用」权限，允许一次即可；
 - 详细发布流程和实测记录见 `out/更新通道与发布说明.md`。
@@ -371,7 +371,7 @@ private fun Activity.isTabletSized(): Boolean {
 - 单测 **70 类 / 631 项，0 失败**（新增 `PlaybackConfigTest` 5 项 + `PlaybackConfigRouteTest` 1 项）。
 - 模拟器端到端：内置 v1 → 远程 v2 热更新生效；**远程切到故障配置 v5（无效主机）→ 点播失败 → 自动拉取 v6 → 重试成功**（`remote config v6 loaded ... (changed=true)` → `Resolved SINGLE_CURRENT` → `ExoPlayerImpl: Init`，进度 00:11 / 02:08）；关于页显示 `v7 · 单集取流（7.4.7.32）（远程）`。
 - 模拟器 1.2.4 →「检查更新」→ 下载 v1.3.0 → 校验 → 系统 Update → `versionCode=130 / 1.3.0-pad`，点播正常（`Resolved SINGLE_CURRENT`，进度 00:13 / 01:34）。
-- 已发 GitHub Release `v1.3.0`（发布时为 Latest，现 Latest 为 `v1.3.1`）。
+- 已发 GitHub Release `v1.3.0`（发布时为 Latest，现 Latest 为 `v1.3.2`）。
 
 **变更文件（1.3.0 相对 1.2.4）**：
 
@@ -441,19 +441,38 @@ private fun Activity.isTabletSized(): Boolean {
 
 **限制**：只提醒不自动改；GitHub 定时可能晚几分钟；公开仓库 60 天无活动会停用定时任务（到 Actions 页点 Enable workflow 或手动 Run workflow 一次恢复）。
 
+## 四点十二、2026-12-28 更新通道精简（1.3.2）：只留 GitHub 直连自动检测
+
+**为什么改**：两条镜像线路长期不可用——实测 `ghfast.top` 无法解析、`gh-proxy.com` 对带 query 的跳转处理异常；1.3.0 实测时还出现过「保存的线路是加速线路 1 且该线路偶发失败，导致启动静默检查不弹窗」。用户要求：**只留自动检测版本，取消掉无效的通道**。
+
+**改了什么**：
+
+- `UpdateSources.kt`：删除 `PROXY_PRIMARY` / `PROXY_BACKUP` 两条加速线路与 gh-proxy / ghfast.top 的包装/解包逻辑，只保留 GitHub 直连（`AUTO` = 自动检测）；`checkedTransportUri` 只接受 `github.com` 与 GitHub 签名资源域名（`release-assets.githubusercontent.com` / `objects.githubusercontent.com`），gh-proxy / ghfast 包装地址一律 `UPDATE_SOURCE_URL_INVALID`。
+- `UpdateViewModel.kt`：删除 `selectSource()` 与持久化的线路偏好（`update_source` / `source`），启动自动检查与手动「检查更新」都走同一条 GitHub 直连。
+- `UpdateDialogs.kt`：删除「线路 ▾」pill、线路选择器、`当前命中：…`、`改用加速线路 X 重试` 等 UI，中栏改为只读「来源 GitHub」；`TvUpdateDialog.kt` 同步删除遥控器线路切换；`MyScreen.kt` 删除「更新线路」设置行。
+- `UpdateInstaller.kt` / `UpdateRepository.kt`：删除多线路回退执行器 `UpdateRouteExecutor`，只保留单线路下载、停滞超时保护与完整校验（大小 / SHA-256 / 包名 / 版本 / 签名）。
+
+**验证（2026-12-28）**：
+
+- 全量单测 `:app:testDebugUnitTest`：70 个测试类 / 617 项，0 失败（比 1.3.1 的 631 项少 14 项，均为被删掉的多线路回退测试）；新增用例确认镜像 URL 被拒绝。
+- GitHub Actions 云端发版 run 52206427575（约 7m35s）→ Release `v1.3.2`（Latest）；APK 19,363,788 B，sha256 `c8c9cde2…4544`，`versionCode=132 / 1.3.2-pad`，证书指纹 `8c11f6d7…b717`；公网 `releases/latest/download/update.json` 返回 132 / 1.3.2-pad。
+- 应用内更新端到端（1.3.1 → 1.3.2）：模拟器装 1.3.1-pad → 启动自动检查弹出「新版本 v1.3.2-pad」（无「线路」入口，中栏显示「来源 GitHub」）→「立即下载更新」直接从 GitHub 下载 → 校验通过 → 系统安装 → `versionCode=132 / 1.3.2-pad`。
+
+**说明**：本次只精简「应用内更新」的下载通道；1.3.0 的「取流配置热更新」拉取（GitHub raw → jsDelivr → gh-proxy → ghfast.top）是另一套机制，未改动。
+
 ---
 ## 五、装到爸爸设备上
 
 ### 方式一：直接装（推荐）
 
-1. 把 `out/1.3.1/hongguo-pad-1.3.1.apk` 拷到手机/平板（微信传文件、数据线、U 盘都行）；手机上已有 1.3.0 及以后版本的，直接「我的 → 关于软件 → 检查更新」升级即可；
+1. 把 `out/1.3.2/hongguo-pad-1.3.2.apk` 拷到手机/平板（微信传文件、数据线、U 盘都行）；手机上已有 1.3.0 及以后版本的，直接「我的 → 关于软件 → 检查更新」升级即可；
 2. 点开安装，提示"未知来源"时允许；
 3. 装好后桌面出现「红果独立版」图标。
 
 ### 方式二：adb 装
 
 ```bash
-adb install -r hongguo-pad-1.3.1.apk
+adb install -r hongguo-pad-1.3.2.apk
 ```
 
 ### 装完怎么用
@@ -559,8 +578,9 @@ A：源码全在 `hongguo-pad-src/`，我改的就那 10 个文件（`out/pad-ad
 ```
 D:\电脑+手机 dsh\
 ├── out\
-│   ├── 1.3.1\hongguo-pad-1.3.1.apk    ← 装这个（最新）
-│   ├── 1.3.1\更新说明-1.3.1.md         ← 本版说明（云端发版验证版，功能同 1.3.0）
+│   ├── 1.3.2\hongguo-pad-1.3.2.apk    ← 装这个（最新）
+│   ├── 1.3.2\更新说明-1.3.2.md         ← 本版说明（更新通道精简：只留 GitHub 直连自动检测）
+│   ├── 1.3.1\更新说明-1.3.1.md         ← 1.3.1 说明（云端发版验证版，功能同 1.3.0）
 │   ├── 1.3.0\更新说明-1.3.0.md         ← 1.3.0 说明（取流配置化 + 远程热更新）
 │   ├── 1.2.4\、1.2.3\、1.2.2\、1.2.1\、1.2.0\  ← 各版 APK / 说明 / 补丁
 │   ├── hongguo-pad-1.1.0.apk 等        ← 1.1.0 及更早版本的包
