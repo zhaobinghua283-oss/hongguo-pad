@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-27T22:15:50Z",
-  "lastIssue": 4,
-  "lastIssueAt": "2026-12-27T22:15:50Z",
+  "checkedAt": "2026-12-28T06:31:02Z",
+  "lastIssue": 5,
+  "lastIssueAt": "2026-12-28T06:31:02Z",
   "repos": {
     "it00021hot/hongguo-desktop": {
       "sha": "08ba8f2c859df4171bed41e5f3af7de14550d7bf",
       "date": "2026-12-25T11:30:22Z",
       "message": "docs(playback): 更新官方签名取流路径说明",
-      "checkedAt": "2026-12-27T22:15:50Z",
-      "lastIssue": 4
+      "checkedAt": "2026-12-28T06:31:02Z",
+      "lastIssue": 5
     },
     "tsukiyo-zero/hongguoTV": {
-      "sha": "a3fc4eb89ef4b9b54918ebbcba6cdb7695d1b0a4",
-      "date": "2026-12-27T13:38:46Z",
-      "message": "Merge pull request #191 from tsukiyo-zero/feature-cast-guide",
-      "checkedAt": "2026-12-27T22:15:50Z",
-      "lastIssue": 4
+      "sha": "a653b9a3d02af7d978c6b5f84a493386fc724d83",
+      "date": "2026-12-28T02:27:37Z",
+      "message": "Merge pull request #192 from tsukiyo-zero/feature-seek-preview",
+      "checkedAt": "2026-12-28T06:31:02Z",
+      "lastIssue": 5
     }
   }
 }
