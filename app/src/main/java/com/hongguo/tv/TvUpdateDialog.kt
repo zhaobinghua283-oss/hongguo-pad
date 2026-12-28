@@ -150,11 +150,10 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                         val progress = state.downloadProgress?.coerceIn(0f, 1f)
                         if (progress != null) {
                             val pct = (progress * 100).toInt()
-                            val detail = if (update != null && update.sizeBytes > 0) {
-                                val done = (update.sizeBytes * progress).toLong()
-                                "（${formatTvUpdateSize(done)} / ${formatTvUpdateSize(update.sizeBytes)}）"
+                            val detail = if (state.downloadTotalBytes > 0) {
+                                "（${formatTvUpdateSize(state.downloadDoneBytes)} / ${formatTvUpdateSize(state.downloadTotalBytes)}）"
                             } else ""
-                            Text("正在下载更新 $pct%$detail", color = Color.White, fontSize = 14.sp)
+                            Text("${state.downloadChannel.label}下载中 $pct%$detail", color = Color.White, fontSize = 14.sp)
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         } else {
                             Text("正在下载更新…", color = Color.White, fontSize = 14.sp)
@@ -215,25 +214,42 @@ internal fun TvUpdateDialog(state: UpdateUiState, model: UpdateViewModel, activi
                         state.error != null -> {
                             TvButton(
                                 if (update != null) "重新下载" else "重试",
-                                { if (update != null) model.downloadUpdate() else model.checkForUpdates() },
+                                {
+                                    if (update != null) model.downloadUpdate(state.downloadChannel)
+                                    else model.checkForUpdates()
+                                },
                                 Modifier.focusRequester(primaryFocus),
                                 selected = true,
                             )
                             if (update != null) {
-                                TvButton("后台静默重试", model::downloadUpdateInBackground)
+                                val retryOnLanzou = state.downloadChannel != UpdateChannel.LANZOU && update.hasLanzou
+                                if (retryOnLanzou || state.downloadChannel == UpdateChannel.LANZOU) {
+                                    TvButton(
+                                        if (retryOnLanzou) "改用蓝奏云" else "改用 GitHub 直连",
+                                        { model.downloadUpdate(if (retryOnLanzou) UpdateChannel.LANZOU else UpdateChannel.GITHUB) },
+                                    )
+                                }
+                                TvButton("后台重试", { model.downloadUpdateInBackground(state.downloadChannel) })
                             }
                             TvButton("关闭", model::dismiss)
                         }
                         update != null -> {
                             TvButton(
-                                "立即下载更新",
-                                model::downloadUpdate,
+                                "GitHub 直连",
+                                { model.downloadUpdate(UpdateChannel.GITHUB) },
                                 Modifier.focusRequester(primaryFocus).testTag("tv_update_download"),
                                 selected = true,
                             )
+                            if (update.hasLanzou) {
+                                TvButton(
+                                    "蓝奏云下载",
+                                    { model.downloadUpdate(UpdateChannel.LANZOU) },
+                                    Modifier.testTag("tv_update_download_lanzou"),
+                                )
+                            }
                             TvButton(
                                 "后台静默下载",
-                                model::downloadUpdateInBackground,
+                                { model.downloadUpdateInBackground(UpdateChannel.GITHUB) },
                                 Modifier.testTag("tv_update_download_background"),
                             )
                             TvButton("稍后再说", model::dismiss)

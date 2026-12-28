@@ -60,7 +60,7 @@ class BackgroundUpdateUiTest {
                     checkManifest = { update },
                     installedVersionCode = 1L,
                     deviceSdk = 36,
-                    downloadApk = { _, onProgress ->
+                    downloadApk = { _, _, onProgress ->
                         onProgress(512 * 1024, 1024 * 1024)
                         downloadGate.await()
                     },

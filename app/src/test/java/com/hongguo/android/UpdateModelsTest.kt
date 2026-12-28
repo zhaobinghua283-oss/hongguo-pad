@@ -1,4 +1,4 @@
-﻿package com.hongguo.android
+package com.hongguo.android
 
 import com.hongguo.api.util.Json
 import kotlinx.coroutines.runBlocking
@@ -108,6 +108,41 @@ class UpdateModelsTest {
         val update = UpdateManifestCodec.parse(Json.stringify(root), repository)
         assertEquals("", update.notes)
         assertEquals("", update.publishedAt)
+    }
+
+    @Test fun lanzouMirrorIsOptionalAndFullyValidatedWhenPresent() {
+        val without = UpdateManifestCodec.parse(manifest(), repository)
+        assertFalse(without.hasLanzou)
+        assertEquals("", without.lanzouUrl)
+        assertEquals("", without.lanzouSha256)
+        assertEquals(0L, without.lanzouSizeBytes)
+
+        val mirror = "https://abc.lanzouy.com/i1234567890"
+        val update = UpdateManifestCodec.parse(
+            manifest("lanzouUrl" to mirror, "lanzouSha256" to hash, "lanzouSizeBytes" to 16_000_000),
+            repository,
+        )
+        assertTrue(update.hasLanzou)
+        assertEquals(mirror, update.lanzouUrl)
+        assertEquals(hash.lowercase(), update.lanzouSha256)
+        assertEquals(16_000_000L, update.lanzouSizeBytes)
+
+        listOf(
+            manifest("lanzouUrl" to mirror),
+            manifest("lanzouUrl" to mirror, "lanzouSha256" to hash),
+            manifest("lanzouSha256" to hash, "lanzouSizeBytes" to 16_000_000),
+            manifest("lanzouUrl" to "http://abc.lanzouy.com/i1234567890", "lanzouSha256" to hash, "lanzouSizeBytes" to 16_000_000),
+            manifest("lanzouUrl" to "https://evil.example.com/i1234567890", "lanzouSha256" to hash, "lanzouSizeBytes" to 16_000_000),
+            manifest("lanzouUrl" to "https://abc.lanzouy.com/i1234567890", "lanzouSha256" to "z".repeat(64), "lanzouSizeBytes" to 16_000_000),
+            manifest("lanzouUrl" to "https://abc.lanzouy.com/i1234567890", "lanzouSha256" to hash, "lanzouSizeBytes" to 0),
+        ).forEach { json ->
+            try {
+                UpdateManifestCodec.parse(json, repository)
+                fail("Invalid lanzou mirror metadata must fail")
+            } catch (error: IllegalArgumentException) {
+                assertEquals("UPDATE_APK_LANZOU_INVALID", error.message)
+            }
+        }
     }
 
     @Test fun nonHttpsManifestAndCredentialUrlFailBeforeNetworkWithoutEchoingInput() = runBlocking {

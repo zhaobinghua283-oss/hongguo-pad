@@ -26,6 +26,21 @@ on:
         required: false
         default: false
         type: boolean
+      lanzou_url:
+        description: "蓝奏云分享链接（可选，如 https://xxx.lanzouq.com/xxxx；需先上传本版 apk.zip）"
+        required: false
+        default: ""
+        type: string
+      lanzou_sha256:
+        description: "蓝奏云 zip 的 SHA-256（填了 lanzou_url 后必填）"
+        required: false
+        default: ""
+        type: string
+      lanzou_size:
+        description: "蓝奏云 zip 的字节数（填了 lanzou_url 后必填）"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -49,6 +64,9 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_NOTES: ${{ inputs.notes }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_LANZOU_URL: ${{ inputs.lanzou_url }}
+          INPUT_LANZOU_SHA256: ${{ inputs.lanzou_sha256 }}
+          INPUT_LANZOU_SIZE: ${{ inputs.lanzou_size }}
         run: |
           set -euo pipefail
           V="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
@@ -70,9 +88,17 @@ jobs:
             echo "tag=$TAG"
             echo "version_code=$CODE"
             echo "dry_run=$INPUT_DRY_RUN"
+            echo "lanzou_url=$(printf '%s' "$INPUT_LANZOU_URL" | tr -d '[:space:]')"
+            echo "lanzou_sha256=$(printf '%s' "$INPUT_LANZOU_SHA256" | tr -d '[:space:]')"
+            echo "lanzou_size=$(printf '%s' "$INPUT_LANZOU_SIZE" | tr -d '[:space:]')"
           } >> "$GITHUB_OUTPUT"
           echo "将构建：$V-pad（versionCode $CODE，当前最新 $LATEST_CODE）"
           printf '%s' "$INPUT_NOTES" > /tmp/input-notes.txt
+          if [ -n "$INPUT_LANZOU_URL" ]; then
+            printf '%s' "$INPUT_LANZOU_URL" | grep -Eq '^https://[a-z0-9-]+\.lanzou[a-z]\.com/[A-Za-z0-9_-]{5,64}/?$' || { echo "::error::蓝奏云分享链接格式不对：$INPUT_LANZOU_URL"; exit 1; }
+            printf '%s' "$INPUT_LANZOU_SHA256" | grep -Eq '^[0-9a-fA-F]{64}$' || { echo "::error::lanzou_sha256 必须是 64 位十六进制"; exit 1; }
+            printf '%s' "$INPUT_LANZOU_SIZE" | grep -Eq '^[1-9][0-9]{4,9}$' || { echo "::error::lanzou_size 必须是字节数（整数）"; exit 1; }
+          fi
 
       - name: 安装 JDK 17
         uses: actions/setup-java@v4
@@ -116,6 +142,9 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
           VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           TAG: ${{ steps.meta.outputs.tag }}
+          LANZOU_URL: ${{ steps.meta.outputs.lanzou_url }}
+          LANZOU_SHA256: ${{ steps.meta.outputs.lanzou_sha256 }}
+          LANZOU_SIZE: ${{ steps.meta.outputs.lanzou_size }}
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
@@ -128,6 +157,13 @@ jobs:
           mkdir -p dist
           cp "$APK" "dist/hongguo-pad-$VERSION.apk"
           git archive --format=zip --prefix="hongguo-pad-$VERSION/" -o "dist/hongguo-pad-$VERSION-source.zip" HEAD
+          python3 - "dist/hongguo-pad-$VERSION.apk" "dist/hongguo-pad-$VERSION.apk.zip" <<'PY'
+          import sys, zipfile
+          src, dst = sys.argv[1], sys.argv[2]
+          with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              z.write(src, src.rsplit("/", 1)[-1])
+          print("lanzou zip:", dst)
+          PY
           python3 - <<'PY'
           import datetime, hashlib, json, os
           v = os.environ["VERSION"]
@@ -152,6 +188,11 @@ jobs:
               "notes": notes,
               "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
           }
+          lanzou_url = os.environ.get("LANZOU_URL", "").strip()
+          if lanzou_url:
+              manifest["lanzouUrl"] = lanzou_url
+              manifest["lanzouSha256"] = os.environ["LANZOU_SHA256"].strip().lower()
+              manifest["lanzouSizeBytes"] = int(os.environ["LANZOU_SIZE"].strip())
           with open("dist/update.json", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
           body = f"""红果安卓版 {vn}（versionCode {code}）
@@ -162,6 +203,7 @@ jobs:
           - 安装包：`hongguo-pad-{v}.apk`（Android 8.0+，minSdk 26），可直接覆盖旧版安装（同一签名）。
           - 应用内更新：我的 → 关于软件 → 检查更新（启动时也会自动检查）。
           - 首次安装或首次更新时，按提示允许「安装未知应用」一次。
+          {("- 蓝奏云备用下载：" + lanzou_url + "（压缩包 hongguo-pad-" + v + ".apk.zip）") if lanzou_url else ""}
 
           ## 校验
           - APK SHA-256：`{sha}`
@@ -194,7 +236,7 @@ jobs:
           VERSION_NAME: ${{ steps.meta.outputs.version_name }}
         run: |
           set -euo pipefail
-          gh release create "$TAG" dist/hongguo-pad-*.apk dist/update.json dist/hongguo-pad-*-source.zip \
+          gh release create "$TAG" dist/hongguo-pad-*.apk dist/hongguo-pad-*.apk.zip dist/update.json dist/hongguo-pad-*-source.zip \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "红果安卓版 $VERSION_NAME" --notes-file dist/release-notes.md
           echo "已发布：https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG"

@@ -29,6 +29,9 @@ data class UpdateUiState(
     val downloading: Boolean = false,
     val backgroundDownloading: Boolean = false,
     val downloadedFile: File? = null,
+    val downloadChannel: UpdateChannel = UpdateChannel.GITHUB,
+    val downloadDoneBytes: Long = 0,
+    val downloadTotalBytes: Long = 0,
     val pendingAutoInstall: Boolean = false,
     val notice: String? = null,
     val error: String? = null,
@@ -43,7 +46,7 @@ class UpdateViewModel internal constructor(
     private val checkManifest: suspend () -> AppUpdate,
     private val installedVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
     private val deviceSdk: Int = Build.VERSION.SDK_INT,
-    private val downloadApk: (suspend (AppUpdate, (Long, Long) -> Unit) -> File)? = null,
+    private val downloadApk: (suspend (AppUpdate, UpdateChannel, (Long, Long) -> Unit) -> File)? = null,
     private val canInstallPackages: (() -> Boolean)? = null,
     private val createInstallerIntent: ((File) -> Intent)? = null,
     private val createPermissionIntent: (() -> Intent)? = null,
@@ -140,6 +143,7 @@ class UpdateViewModel internal constructor(
         checkWasRequestedManually = manual
         mutableState.update { it.copy(visible = manual, checking = true, update = null,
             downloadedFile = null, pendingAutoInstall = false, backgroundDownloading = false,
+            downloadChannel = UpdateChannel.GITHUB, downloadDoneBytes = 0, downloadTotalBytes = 0,
             error = null, status = "正在检查更新…", installPermissionRequired = false) }
         checkingJob = viewModelScope.launch {
             try {
@@ -187,11 +191,13 @@ class UpdateViewModel internal constructor(
         mutableState.update { it.copy(visible = false, checking = false, pendingAutoInstall = false) }
     }
 
-    fun downloadUpdate() = startDownload(background = false)
+    /** Starts a foreground download from [channel]; defaults to the GitHub direct channel. */
+    fun downloadUpdate(channel: UpdateChannel = UpdateChannel.GITHUB) = startDownload(background = false, channel = channel)
 
-    fun downloadUpdateInBackground() = startDownload(background = true)
+    fun downloadUpdateInBackground(channel: UpdateChannel = UpdateChannel.GITHUB) =
+        startDownload(background = true, channel = channel)
 
-    private fun startDownload(background: Boolean) {
+    private fun startDownload(background: Boolean, channel: UpdateChannel) {
         val update = state.value.update ?: return
         if (!update.isNewerThan(installedVersionCode)) return
         if (state.value.downloading) {
@@ -199,6 +205,8 @@ class UpdateViewModel internal constructor(
             else mutableState.update { it.copy(visible = true, backgroundDownloading = false) }
             return
         }
+        // The Lanzou mirror is optional in the manifest; fall back to GitHub when it is absent.
+        val effectiveChannel = if (channel == UpdateChannel.LANZOU && !update.hasLanzou) UpdateChannel.GITHUB else channel
         val version = ++downloadVersion
         downloadJob?.cancel()
         mutableState.update {
@@ -207,11 +215,18 @@ class UpdateViewModel internal constructor(
                 downloading = true,
                 backgroundDownloading = background,
                 downloadProgress = 0f,
+                downloadChannel = effectiveChannel,
+                downloadDoneBytes = 0,
+                downloadTotalBytes = if (effectiveChannel == UpdateChannel.LANZOU) update.lanzouSizeBytes else update.sizeBytes,
                 downloadedFile = null,
                 pendingAutoInstall = false,
                 error = null,
                 notice = if (background) "已开始后台静默下载，完成后自动安装" else null,
-                status = if (background) "正在后台下载更新…" else "正在下载更新…",
+                status = when {
+                    background -> "正在后台下载更新…"
+                    effectiveChannel == UpdateChannel.LANZOU -> "正在通过蓝奏云下载更新…"
+                    else -> "正在下载更新…"
+                },
                 installPermissionRequired = false,
             )
         }
@@ -221,11 +236,13 @@ class UpdateViewModel internal constructor(
                     if (version == downloadVersion) mutableState.update {
                         it.copy(
                             downloadProgress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null,
+                            downloadDoneBytes = done.coerceAtLeast(0),
+                            downloadTotalBytes = total.coerceAtLeast(0),
                         )
                     }
                 }
-                val file = downloadApk?.invoke(update, onProgress)
-                    ?: installer.download(update, onProgress = onProgress)
+                val file = downloadApk?.invoke(update, effectiveChannel, onProgress)
+                    ?: installer.download(update, effectiveChannel, onProgress = onProgress)
                 if (version != downloadVersion) return@launch
                 val allowed = hasInstallPermission()
                 mutableState.update {
@@ -250,7 +267,7 @@ class UpdateViewModel internal constructor(
                             backgroundDownloading = false,
                             downloadProgress = null,
                             pendingAutoInstall = false,
-                            status = "更新包下载失败",
+                            status = if (effectiveChannel == UpdateChannel.LANZOU) "蓝奏云下载失败" else "更新包下载失败",
                             error = updateFailure(error),
                             notice = if (wasBackground) "后台更新下载失败，点此查看重试" else null,
                         )
@@ -268,6 +285,8 @@ class UpdateViewModel internal constructor(
                 downloading = false,
                 backgroundDownloading = false,
                 downloadProgress = null,
+                downloadDoneBytes = 0,
+                downloadTotalBytes = 0,
                 pendingAutoInstall = false,
                 notice = null,
                 status = "已取消下载，可稍后重试",

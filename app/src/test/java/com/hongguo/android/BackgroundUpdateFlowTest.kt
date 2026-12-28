@@ -73,7 +73,7 @@ class BackgroundUpdateFlowTest {
 
     private fun createModel(
         check: suspend () -> AppUpdate = { fixtureUpdate() },
-        download: suspend (AppUpdate, (Long, Long) -> Unit) -> File,
+        download: suspend (AppUpdate, UpdateChannel, (Long, Long) -> Unit) -> File,
         canInstall: () -> Boolean = { true },
         installerIntent: Intent = Intent("TEST_INSTALL"),
         permissionIntent: Intent = Intent("TEST_PERMISSION"),
@@ -102,7 +102,7 @@ class BackgroundUpdateFlowTest {
         val installIntent = Intent("INSTALL_NOW")
         var progressCallback: ((Long, Long) -> Unit)? = null
         val model = createModel(
-            download = { _, onProgress ->
+            download = { _, _, onProgress ->
                 progressCallback = onProgress
                 onProgress(1024, 4096)
                 gate.await()
@@ -147,7 +147,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         var downloadCalls = 0
         val model = createModel(
-            download = { _, _ ->
+            download = { _, _, _ ->
                 downloadCalls++
                 gate.await()
             },
@@ -184,7 +184,7 @@ class BackgroundUpdateFlowTest {
         val installIntent = Intent("INSTALL_AFTER_GRANT")
         val permissionIntent = Intent("OPEN_PERMISSION_SETTINGS")
         val model = createModel(
-            download = { _, _ -> gate.await() },
+            download = { _, _, _ -> gate.await() },
             canInstall = { allowed },
             installerIntent = installIntent,
             permissionIntent = permissionIntent,
@@ -217,7 +217,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         val installIntent = Intent("INSTALL_ON_RESUME")
         val model = createModel(
-            download = { _, _ -> gate.await() },
+            download = { _, _, _ -> gate.await() },
             canInstall = { true },
             installerIntent = installIntent,
         )
@@ -237,7 +237,7 @@ class BackgroundUpdateFlowTest {
 
     @Test fun backgroundDownloadFailureSurfacesQuietNoticeAndReopensOnDemand() = runTest {
         val model = createModel(
-            download = { _, _ -> throw IOException("连接已中断") },
+            download = { _, _, _ -> throw IOException("连接已中断") },
         )
         runCurrent()
         model.downloadUpdateInBackground()
@@ -259,7 +259,7 @@ class BackgroundUpdateFlowTest {
         val apk = tempApk()
         val model = createModel(
             check = { checkCalls++; fixtureUpdate() },
-            download = { _, _ -> apk },
+            download = { _, _, _ -> apk },
             canInstall = { true },
         )
         runCurrent()
@@ -284,7 +284,7 @@ class BackgroundUpdateFlowTest {
         val gate = CompletableDeferred<File>()
         var cancelled = false
         val model = createModel(
-            download = { _, _ ->
+            download = { _, _, _ ->
                 try { gate.await() }
                 catch (e: CancellationException) { cancelled = true; throw e }
             },
@@ -300,6 +300,73 @@ class BackgroundUpdateFlowTest {
         assertFalse(model.state.value.backgroundDownloading)
         assertFalse(model.state.value.pendingAutoInstall)
         assertNull(model.state.value.downloadProgress)
+    }
+
+    @Test fun lanzouChannelIsUsedOnlyWhenRequestedAndAvailable() = runTest {
+        val lanzouUpdate = fixtureUpdate().copy(
+            lanzouUrl = "https://abc.lanzouy.com/i1234567890",
+            lanzouSha256 = "c".repeat(64),
+            lanzouSizeBytes = 2048,
+        )
+        val channels = mutableListOf<UpdateChannel>()
+        val model = createModel(
+            check = { lanzouUpdate },
+            download = { _, channel, onProgress ->
+                channels += channel
+                if (channel == UpdateChannel.LANZOU) onProgress(256, 2048) else onProgress(512, 4096)
+                tempApk()
+            },
+        )
+        runCurrent()
+
+        model.downloadUpdate()
+        runCurrent()
+        assertEquals(UpdateChannel.GITHUB, channels.single())
+        assertEquals(UpdateChannel.GITHUB, model.state.value.downloadChannel)
+        assertEquals(4096L, model.state.value.downloadTotalBytes)
+        assertEquals(512L, model.state.value.downloadDoneBytes)
+
+        model.downloadUpdate(UpdateChannel.LANZOU)
+        runCurrent()
+        assertEquals(listOf(UpdateChannel.GITHUB, UpdateChannel.LANZOU), channels)
+        assertEquals(UpdateChannel.LANZOU, model.state.value.downloadChannel)
+        assertEquals(2048L, model.state.value.downloadTotalBytes)
+        assertEquals(256L, model.state.value.downloadDoneBytes)
+    }
+
+    @Test fun lanzouRequestFallsBackToGithubWhenManifestHasNoLanzouSource() = runTest {
+        val channels = mutableListOf<UpdateChannel>()
+        val model = createModel(
+            download = { _, channel, _ ->
+                channels += channel
+                tempApk()
+            },
+        )
+        runCurrent()
+        model.downloadUpdate(UpdateChannel.LANZOU)
+        runCurrent()
+        assertEquals(listOf(UpdateChannel.GITHUB), channels)
+        assertEquals(UpdateChannel.GITHUB, model.state.value.downloadChannel)
+        assertEquals(4096L, model.state.value.downloadTotalBytes)
+    }
+
+    @Test fun failedLanzouDownloadKeepsChannelForRetry() = runTest {
+        val lanzouUpdate = fixtureUpdate().copy(
+            lanzouUrl = "https://abc.lanzouy.com/i1234567890",
+            lanzouSha256 = "c".repeat(64),
+            lanzouSizeBytes = 2048,
+        )
+        val model = createModel(
+            check = { lanzouUpdate },
+            download = { _, _, _ -> throw IOException("蓝奏云暂时无法访问，请改用 GitHub 直连下载") },
+        )
+        runCurrent()
+        model.downloadUpdate(UpdateChannel.LANZOU)
+        runCurrent()
+        assertNotNull(model.state.value.error)
+        assertEquals(UpdateChannel.LANZOU, model.state.value.downloadChannel)
+        assertNotNull(model.state.value.update)
+        assertTrue(model.state.value.downloading.not())
     }
 
     private class MemoryPreferences : SharedPreferences {

@@ -4,7 +4,7 @@
 
 - **手机 / 平板大屏适配**：宽屏分栏、海报列数自适应、设置页可读宽度、平板退出全屏不锁竖屏
 - **播放取流修复**：接入便携 V5（portable v04.10.03）签名，适配 2026-12-16 上游取流变更
-- **应用内更新**：检查更新指向本仓库 Releases，只走 GitHub 直连（自动检测新版本；1.3.2 起已移除两条镜像线路与手动选线路）
+- **应用内更新**：检查更新指向本仓库 Releases，只走 GitHub 直连（自动检测新版本；1.3.2 起已移除两条镜像线路与手动选线路）；1.3.3 起下载更新时可另选「蓝奏云下载（备用）」
 - **离线下载**：选集缓存、下载管理（暂停/继续/删除/批量）、下载设置、后台通知栏进度、断网离线播放
 
 > 本仓库为个人自用构建，与红果短剧官方无关。安装包与源码按 GPL-3.0 提供，仅供学习交流，请勿商用或倒卖。
@@ -15,7 +15,7 @@
 - 安装包：`hongguo-pad-<版本>.apk`，Android 8.0（API 26）及以上，手机 / 平板 / 折叠屏通用
 - 包名 `com.hongguo.pad`，可与原版 `com.hongguo.android` 共存
 
-首次安装请手动下载 APK。安装 1.0.2 及之后版本，可在应用内「我的 → 关于软件 → 检查更新」升级；1.3.2 起更新通道只保留 GitHub 直连，启动时自动检测新版本，不再有「线路」选项。
+首次安装请手动下载 APK。安装 1.0.2 及之后版本，可在应用内「我的 → 关于软件 → 检查更新」升级；1.3.2 起版本检测只走 GitHub 直连，启动时自动检测新版本，不再有「线路」选项。1.3.3 起更新弹窗提供两个下载按钮：「GitHub 直连下载」与「蓝奏云下载（备用）」，两条通道下到的包都会做同样的 SHA-256 / 签名校验。
 
 ## 离线下载（1.1.0 起）
 
@@ -41,14 +41,21 @@
   "sizeBytes": 19331016,
   "minSdk": 26,
   "notes": "更新说明",
-  "publishedAt": "2026-12-16T14:46:00Z"
+  "publishedAt": "2026-12-16T14:46:00Z",
+  "lanzouUrl": "https://wwanm.lanzouq.com/iyk4R4l0eb0b",
+  "lanzouSha256": "<蓝奏云 zip 的64位sha256>",
+  "lanzouSizeBytes": 18594581
 }
 ```
 
 `apkUrl` 必须是 `https://github.com/zhaobinghua283-oss/hongguo-pad/releases/download/...` 形式。
 下载后应用会校验 SHA-256、大小、包名、版本号与签名证书，全部通过才会交给系统安装。
 
+`lanzouUrl` / `lanzouSha256` / `lanzouSizeBytes` 是 1.3.3 起的可选备用下载通道（三个字段要么都填、要么都不填）。蓝奏云免费账号不能分享 APK，所以蓝奏云上放的是只含同一个 APK 的 zip（`hongguo-pad-<版本>.apk.zip`）；App 下载 zip 后先校验 zip 的 SHA-256 与大小，解压出 APK 再按 GitHub 包同样的规则校验 APK 的 SHA-256 / 大小 / 包名 / 版本 / 签名。任何一步失败都会提示并允许一键改用 GitHub 直连。不填这三个字段时，更新弹窗只显示 GitHub 直连下载。
+
 更新通道（1.3.2 起）：只保留 GitHub 直连——`update.json` 与 APK 都直接从 `github.com` / GitHub 的签名资源跳转（`release-assets.githubusercontent.com` 等）下载。此前用于「线路切换」的 gh-proxy.com、ghfast.top 镜像已删除，因为实测长期不可用（ghfast.top 无法解析、gh-proxy 对带 query 的跳转处理异常）；遇到 GitHub 直连失败时，App 会提示稍后重试，不再自动回退镜像。
+
+蓝奏云（1.3.3 起）：`update.json` 里的 `lanzouUrl` 指向一个蓝奏云分享页，App 会解析分享页拿到临时下载地址（需要时自动解 `acw_sc__v2` 安全校验），再下载 zip。它只是下载通道的备用选项，不参与版本检测；版本检测始终只看 GitHub 上的 `update.json`。
 
 ## 源码构建
 
@@ -64,10 +71,11 @@
 
 1. 手机浏览器登录 github.com → 本仓库 → **Actions** → **云端发版（手机可触发）** → **Run workflow**（GitHub App 可查看运行结果；若界面没有 Run workflow 按钮就用手机浏览器）；
 2. 填版本号（只填数字，如 `1.3.1`，自动生成 `1.3.1-pad` / tag `v1.3.1` / `hongguo-pad-1.3.1.apk`）和一句话更新说明，点 **Run workflow**；
-3. 等 3–5 分钟，Actions 会：跑单测 → 构建 Release APK → 用仓库 Secrets 里的签名密钥签名 → 校验包名/版本/证书指纹 → 生成 `update.json` → 创建 GitHub Release（APK + update.json + 源码包）；
+3. 等 3–5 分钟，Actions 会：跑单测 → 构建 Release APK → 用仓库 Secrets 里的签名密钥签名 → 校验包名/版本/证书指纹 → 生成 `update.json` → 创建 GitHub Release（APK + update.json + 源码包 + `hongguo-pad-<版本>.apk.zip` 蓝奏云备用包）；
 4. 手机上的 App 打开「我的 → 关于软件 → 检查更新」（或重启 App 自动检查）即可下载安装。
 
 - 只验证不发布：勾选 **dry_run**，构建产物只作为 Actions Artifact 保留 3 天，不会产生新版。
+- 蓝奏云镜像（可选）：云端发版默认只出 GitHub 直连。要把新版同步到蓝奏云：把 Release 里的 `hongguo-pad-<版本>.apk.zip` 上传到蓝奏云 → 复制分享链接 → 在 Actions 里运行 **蓝奏云镜像（可选）**，填入版本号、分享链接、zip 的 SHA-256 与字节数；工作流会核对 zip 与 Release 资产一致后，把三个 `lanzou*` 字段写进 `update.json`。详见 [更新通道与发布说明](docs/更新通道与发布说明.md)。
 - 首次使用需由仓库管理员在 **Settings → Secrets and variables → Actions** 配置：`KEYSTORE_BASE64`（`keystore/hongguo-pad.jks` 的 base64）、`KEYSTORE_PASSWORD`、`KEY_PASSWORD`。密钥只保存在 GitHub Secrets，工作流结束后会删除还原出的密钥文件。
 - 详细步骤、排错与安全说明见 [云端发版与手机操作](docs/云端发版与手机操作.md)。
 

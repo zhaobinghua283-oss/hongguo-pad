@@ -48,6 +48,7 @@ class UpdateInstaller(context: Context) {
 
     suspend fun download(
         update: AppUpdate,
+        channel: UpdateChannel = UpdateChannel.GITHUB,
         onProgress: (Long, Long) -> Unit,
     ): File {
         val coroutine = currentCoroutineContext()
@@ -63,7 +64,7 @@ class UpdateInstaller(context: Context) {
                     locked = FILE_LOCK.tryLock(200, TimeUnit.MILLISECONDS)
                     checkCancelled()
                 }
-                downloadBlocking(update, onProgress, checkCancelled)
+                downloadBlocking(update, channel, onProgress, checkCancelled)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: InterruptedException) {
@@ -80,6 +81,7 @@ class UpdateInstaller(context: Context) {
 
     private fun downloadBlocking(
         update: AppUpdate,
+        channel: UpdateChannel,
         onProgress: (Long, Long) -> Unit,
         checkCancelled: () -> Unit,
     ): File {
@@ -87,10 +89,17 @@ class UpdateInstaller(context: Context) {
         val url = try { UpdateSources.canonical(update.apkUrl) }
         catch (_: IllegalArgumentException) { throw UpdateInstallException("更新下载地址无效") }
         validateUpdateVersion(update)
+        val useLanzou = channel == UpdateChannel.LANZOU
+        if (useLanzou) {
+            if (!update.hasLanzou) throw UpdateInstallException("本次更新暂未提供蓝奏云下载，请改用 GitHub 直连下载")
+            try { UpdateArtifactChecks.validateMetadata(update.lanzouSizeBytes, update.lanzouSha256) }
+            catch (_: UpdateInstallException) { throw UpdateInstallException("蓝奏云更新信息不完整，请改用 GitHub 直连下载") }
+        }
         val directory = updatesDirectory()
         // Downloads are process-wide serialized; a previous process can leave only these intermediates.
-        directory.listFiles()?.filter { it.name.startsWith("update-") && it.name.endsWith(".part.apk") }
-            ?.forEach { it.delete() }
+        directory.listFiles()?.filter {
+            it.name.startsWith("update-") && (it.name.endsWith(".part.apk") || it.name.endsWith(".part.zip"))
+        }?.forEach { it.delete() }
         val final = File(directory, "update-${update.versionCode}-${update.sha256.lowercase(Locale.ROOT)}.apk")
         if (final.canonicalFile.parentFile != directory) throw UpdateInstallException("更新缓存文件无效，请重新下载")
         VERIFIED.remove(final.canonicalPath)
@@ -114,10 +123,21 @@ class UpdateInstaller(context: Context) {
         }
         onProgress(0, update.sizeBytes)
         val temporary = File.createTempFile("update-", ".part.apk", directory)
+        val archive = if (useLanzou) File.createTempFile("update-", ".part.zip", directory) else null
         try {
             try {
-                transfer(url, temporary, update.sizeBytes, onProgress, checkCancelled)
-                checkCancelled()
+                if (archive != null) {
+                    // Lanzou serves a zip; both the zip and the APK inside it are verified before use.
+                    LanzouDownloader().download(update, archive, onProgress, checkCancelled)
+                    checkCancelled()
+                    UpdateArtifactChecks.verify(archive, update.lanzouSizeBytes, update.lanzouSha256, checkCancelled)
+                    checkCancelled()
+                    UpdateArtifactChecks.extractApk(archive, temporary, update.sizeBytes, checkCancelled)
+                    checkCancelled()
+                } else {
+                    transfer(url, temporary, update.sizeBytes, onProgress, checkCancelled)
+                    checkCancelled()
+                }
                 UpdateArtifactChecks.verify(temporary, update.sizeBytes, update.sha256, checkCancelled)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -139,6 +159,7 @@ class UpdateInstaller(context: Context) {
             return final
         } finally {
             temporary.delete()
+            archive?.delete()
         }
     }
 
@@ -352,6 +373,37 @@ internal object UpdateArtifactChecks {
         checkCancelled()
         val expected = ByteArray(32) { sha256.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
         if (!MessageDigest.isEqual(expected, digest.digest())) throw UpdateInstallException("更新包完整性校验失败，请重新下载")
+    }
+
+    /** Extracts the single root-level APK from a verified Lanzou zip, enforcing the expected size. */
+    fun extractApk(archive: File, destination: File, expectedSize: Long, checkCancelled: () -> Unit = {}) {
+        checkCancelled()
+        val zip = try { java.util.zip.ZipFile(archive) }
+        catch (_: Exception) { throw UpdateInstallException("更新包格式无效，请重新下载") }
+        zip.use { file ->
+            val entries = file.entries().asSequence().filter { !it.isDirectory }.toList()
+            val apk = entries.singleOrNull()?.takeIf {
+                it.name.endsWith(".apk", ignoreCase = true) && !it.name.contains('/') && !it.name.contains('\\')
+            } ?: throw UpdateInstallException("更新包格式无效，请重新下载")
+            if (apk.size != expectedSize) throw UpdateInstallException("更新包大小校验失败，请重新下载")
+            file.getInputStream(apk).use { input ->
+                FileOutputStream(destination).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var received = 0L
+                    while (true) {
+                        checkCancelled()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        received += count
+                        if (received > expectedSize) throw UpdateInstallException("更新包大小校验失败，请重新下载")
+                        if (count > 0) output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                    if (received != expectedSize) throw UpdateInstallException("更新包大小校验失败，请重新下载")
+                }
+            }
+        }
+        checkCancelled()
     }
 
     fun hex(bytes: ByteArray): String {

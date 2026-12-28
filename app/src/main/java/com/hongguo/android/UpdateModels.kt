@@ -6,6 +6,12 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
+/** Where the update package is fetched from. The version itself is always checked on GitHub. */
+enum class UpdateChannel(val label: String) {
+    GITHUB("GitHub 直连"),
+    LANZOU("蓝奏云"),
+}
+
 data class AppUpdate(
     val versionCode: Long,
     val versionName: String,
@@ -15,7 +21,13 @@ data class AppUpdate(
     val minSdk: Int,
     val notes: String,
     val publishedAt: String = "",
+    /** Optional mirror: a Lanzou share link to a zip that contains the same APK. */
+    val lanzouUrl: String = "",
+    val lanzouSha256: String = "",
+    val lanzouSizeBytes: Long = 0,
 ) {
+    val hasLanzou: Boolean get() = lanzouUrl.isNotBlank()
+
     /** Android's installed version code is authoritative; release names are display text. */
     fun isNewerThan(installedVersionCode: Long): Boolean {
         require(installedVersionCode >= 0) { "UPDATE_INSTALLED_VERSION_INVALID" }
@@ -49,7 +61,30 @@ object UpdateManifestCodec {
         val notes = string(root, "notes", 32 * 1024)
         val published = string(root, "publishedAt", 128)
         require(published.none { it.isISOControl() }) { "UPDATE_PUBLISHED_AT_INVALID" }
-        return AppUpdate(code, name, url, hash.lowercase(Locale.ROOT), size, minSdk, notes, published)
+        val lanzouUrl = string(root, "lanzouUrl", 2048)
+        var lanzouSha256 = ""
+        var lanzouSizeBytes = 0L
+        if (lanzouUrl.isNotBlank()) {
+            // Optional mirror: when present, all three fields must be valid or the manifest is rejected.
+            try {
+                LanzouShare.validateShareUrl(lanzouUrl)
+                val mirrorHash = string(root, "lanzouSha256", 64, required = true)
+                require(mirrorHash.matches(Regex("[0-9a-fA-F]{64}"))) { "UPDATE_APK_LANZOU_INVALID" }
+                lanzouSha256 = mirrorHash.lowercase(Locale.ROOT)
+                lanzouSizeBytes = integer(root, "lanzouSizeBytes", 1, MAX_APK_BYTES)
+            } catch (_: IllegalArgumentException) {
+                throw IllegalArgumentException("UPDATE_APK_LANZOU_INVALID")
+            }
+        } else {
+            // Orphan mirror fields without a share URL are rejected instead of being silently ignored.
+            require(!root.containsKey("lanzouSha256") && !root.containsKey("lanzouSizeBytes")) {
+                "UPDATE_APK_LANZOU_INVALID"
+            }
+        }
+        return AppUpdate(
+            code, name, url, hash.lowercase(Locale.ROOT), size, minSdk, notes, published,
+            lanzouUrl, lanzouSha256, lanzouSizeBytes,
+        )
     }
 
     internal fun validatedRepository(value: String): String {

@@ -236,8 +236,8 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                             modifier = Modifier.weight(1f),
                         )
                         UpdateMetaPill(
-                            label = "来源",
-                            value = "GitHub",
+                            label = "通道",
+                            value = if (update?.hasLanzou == true) "GitHub/蓝奏" else "GitHub",
                             modifier = Modifier.weight(1f),
                         )
                         UpdateMetaPill(
@@ -459,9 +459,8 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                                     .background(Orange),
                                             )
                                             val pct = (rawProgress * 100).toInt()
-                                            val sizeNote = if (update != null && update.sizeBytes > 0) {
-                                                val done = (update.sizeBytes * rawProgress).toLong()
-                                                " · ${updateSize(done)}/${updateSize(update.sizeBytes)}"
+                                            val sizeNote = if (state.downloadTotalBytes > 0) {
+                                                " · ${updateSize(state.downloadDoneBytes)}/${updateSize(state.downloadTotalBytes)}"
                                             } else ""
                                             Text(
                                                 text = "下载中 $pct%$sizeNote",
@@ -504,7 +503,7 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     onClick = model::minimizeToBackground,
                                 )
                                 Text(
-                                    text = "完成后自动校验并安装",
+                                    text = "通过${state.downloadChannel.label}下载 · 完成后自动校验并安装",
                                     color = Muted,
                                     fontSize = 11.sp,
                                     textAlign = TextAlign.Center,
@@ -549,33 +548,57 @@ internal fun UpdateDialogs(state: UpdateUiState, model: UpdateViewModel, activit
                                     containerColor = Orange,
                                     contentColor = OnOrange,
                                     tag = "update_retry",
-                                    onClick = { if (update != null) model.downloadUpdate() else model.checkForUpdates() },
+                                    onClick = {
+                                        if (update != null) model.downloadUpdate(state.downloadChannel)
+                                        else model.checkForUpdates()
+                                    },
                                 )
                                 if (update != null) {
+                                    val retryOnLanzou = state.downloadChannel != UpdateChannel.LANZOU && update.hasLanzou
+                                    if (retryOnLanzou || state.downloadChannel == UpdateChannel.LANZOU) {
+                                        UpdatePrimaryPillButton(
+                                            label = if (retryOnLanzou) "改用蓝奏云下载" else "改用 GitHub 直连下载",
+                                            containerColor = Cream,
+                                            contentColor = Ink,
+                                            tag = if (retryOnLanzou) "update_download_lanzou" else "update_download_github",
+                                            onClick = {
+                                                model.downloadUpdate(if (retryOnLanzou) UpdateChannel.LANZOU else UpdateChannel.GITHUB)
+                                            },
+                                        )
+                                    }
                                     UpdatePrimaryPillButton(
                                         label = "后台静默重试",
                                         containerColor = Cream,
                                         contentColor = Ink,
                                         tag = "update_download_background",
-                                        onClick = model::downloadUpdateInBackground,
+                                        onClick = { model.downloadUpdateInBackground(state.downloadChannel) },
                                     )
                                 }
                             }
 
                             update != null -> {
                                 UpdatePrimaryPillButton(
-                                    label = "立即下载更新",
+                                    label = "GitHub 直连下载",
                                     containerColor = Orange,
                                     contentColor = OnOrange,
                                     tag = "update_download",
-                                    onClick = model::downloadUpdate,
+                                    onClick = { model.downloadUpdate(UpdateChannel.GITHUB) },
                                 )
+                                if (update.hasLanzou) {
+                                    UpdatePrimaryPillButton(
+                                        label = "蓝奏云下载（备用）",
+                                        containerColor = Cream,
+                                        contentColor = Ink,
+                                        tag = "update_download_lanzou",
+                                        onClick = { model.downloadUpdate(UpdateChannel.LANZOU) },
+                                    )
+                                }
                                 UpdatePrimaryPillButton(
                                     label = "后台静默下载",
                                     containerColor = Cream,
                                     contentColor = Ink,
                                     tag = "update_download_background",
-                                    onClick = model::downloadUpdateInBackground,
+                                    onClick = { model.downloadUpdateInBackground(UpdateChannel.GITHUB) },
                                 )
                             }
 

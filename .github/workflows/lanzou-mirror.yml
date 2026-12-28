@@ -1,0 +1,84 @@
+name: 蓝奏云镜像（可选）
+
+# 用途：给已经发布的版本补上蓝奏云备用下载通道（不重新构建 APK）。
+# 步骤：
+#  1) 从该版本 Release 下载 hongguo-pad-<版本>.apk.zip 并核对 SHA-256 / 字节数；
+#  2) 把 lanzouUrl / lanzouSha256 / lanzouSizeBytes 写进该 Release 的 update.json 并覆盖上传。
+# 前提：已把 Release 里的 hongguo-pad-<版本>.apk.zip 上传到蓝奏云，拿到分享链接。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "已发布的版本号（只填数字，如 1.3.3，对应 tag v1.3.3）"
+        required: true
+        type: string
+      lanzou_url:
+        description: "蓝奏云分享链接，如 https://wwanm.lanzouq.com/iyk4R4l0eb0b"
+        required: true
+        type: string
+      lanzou_sha256:
+        description: "蓝奏云 zip 的 SHA-256（必须与 Release 里的 apk.zip 资产一致）"
+        required: true
+        type: string
+      lanzou_size:
+        description: "蓝奏云 zip 的字节数（必须与 Release 里的 apk.zip 资产一致）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lanzou-mirror
+  cancel-in-progress: false
+
+jobs:
+  patch-manifest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 核对 zip 并更新 update.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_URL: ${{ inputs.lanzou_url }}
+          INPUT_SHA256: ${{ inputs.lanzou_sha256 }}
+          INPUT_SIZE: ${{ inputs.lanzou_size }}
+        run: |
+          set -euo pipefail
+          V="$(printf '%s' "$INPUT_VERSION" | tr -d '[:space:]')"
+          printf '%s' "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::版本号格式应为 X.Y.Z"; exit 1; }
+          URL="$(printf '%s' "$INPUT_URL" | tr -d '[:space:]')"
+          SHA="$(printf '%s' "$INPUT_SHA256" | tr -d '[:space:]' | tr 'A-F' 'a-f')"
+          SIZE="$(printf '%s' "$INPUT_SIZE" | tr -d '[:space:]')"
+          printf '%s' "$URL" | grep -Eq '^https://[a-z0-9-]+\.lanzou[a-z]\.com/[A-Za-z0-9_-]{5,64}/?$' || { echo "::error::蓝奏云分享链接格式不对：$URL"; exit 1; }
+          printf '%s' "$SHA" | grep -Eq '^[0-9a-f]{64}$' || { echo "::error::lanzou_sha256 必须是 64 位十六进制"; exit 1; }
+          printf '%s' "$SIZE" | grep -Eq '^[1-9][0-9]{4,9}$' || { echo "::error::lanzou_size 必须是字节数（整数）"; exit 1; }
+          TAG="v$V"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null || { echo "::error::Release $TAG 不存在，请先发版"; exit 1; }
+          mkdir -p dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'update.json' --pattern "hongguo-pad-$V.apk.zip" --dir dist
+          ACTUAL_SHA="$(sha256sum "dist/hongguo-pad-$V.apk.zip" | awk '{print $1}')"
+          ACTUAL_SIZE="$(stat -c%s "dist/hongguo-pad-$V.apk.zip")"
+          if [ "$ACTUAL_SHA" != "$SHA" ] || [ "$ACTUAL_SIZE" != "$SIZE" ]; then
+            echo "::error::蓝奏云 zip 与 Release 资产不一致：Release 的 apk.zip 是 $ACTUAL_SHA / $ACTUAL_SIZE 字节，输入是 $SHA / $SIZE 字节。请上传 Release 里的 hongguo-pad-$V.apk.zip 原文件。"
+            exit 1
+          fi
+          echo "zip 与 Release 资产一致：$ACTUAL_SHA / $ACTUAL_SIZE 字节"
+          python3 - "$V" "$URL" "$SHA" "$SIZE" <<'PY'
+          import json, sys
+          v, url, sha, size = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+          path = "dist/update.json"
+          m = json.load(open(path, encoding="utf-8"))
+          assert m.get("versionName") == f"{v}-pad", f"update.json versionName 不符: {m.get('versionName')}"
+          m["lanzouUrl"] = url
+          m["lanzouSha256"] = sha
+          m["lanzouSizeBytes"] = size
+          with open(path, "w", encoding="utf-8") as f:
+              json.dump(m, f, ensure_ascii=False, indent=2)
+          print(json.dumps(m, ensure_ascii=False, indent=2))
+          PY
+          gh release upload "$TAG" dist/update.json --clobber --repo "$GITHUB_REPOSITORY"
+          echo "已更新：https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/update.json"
+          curl -fsSL --retry 3 --max-time 30 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/update.json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("manifest ->", d["versionName"], "lanzou:", d.get("lanzouUrl"), d.get("lanzouSizeBytes"))'
