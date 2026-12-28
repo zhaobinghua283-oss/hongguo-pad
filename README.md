@@ -42,9 +42,9 @@
   "minSdk": 26,
   "notes": "更新说明",
   "publishedAt": "2026-12-16T14:46:00Z",
-  "lanzouUrl": "https://wwanm.lanzouq.com/iyk4R4l0eb0b",
+  "lanzouUrl": "https://wwanm.lanzouq.com/i6yy94l0fhmf",
   "lanzouSha256": "<蓝奏云 zip 的64位sha256>",
-  "lanzouSizeBytes": 18594581
+  "lanzouSizeBytes": 18588368
 }
 ```
 

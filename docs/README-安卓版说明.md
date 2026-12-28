@@ -8,14 +8,14 @@
 
 | 项 | 内容 |
 |---|---|
-| 安装包 | `out/1.3.2/hongguo-pad-1.3.2.apk`（19.36 MB，最新版；1.2.0–1.2.4 的包在 `out/1.2.x/`，1.1.0 及更早的包在 `out/`） |
+| 安装包 | `out/1.3.3/hongguo-pad-1.3.3.apk`（19.38 MB，最新版；1.2.0–1.2.4 的包在 `out/1.2.x/`，1.1.0 及更早的包在 `out/`） |
 | 包名 | `com.hongguo.pad`（可以和原版 `com.hongguo.android` 同时装，互不冲突） |
-| 版本 | versionCode 132 / versionName `1.3.2-pad`（更新通道精简：只留 GitHub 直连自动检测） |
+| 版本 | versionCode 133 / versionName `1.3.3-pad`（新增蓝奏云备用下载通道） |
 | 系统要求 | Android 8.0（API 26）及以上，手机 / 平板 / 折叠屏通用 |
 | 签名 | 自签 v2 方案，证书 `CN=Hongguo Pad`，SHA-256 `8c11f6d7…4b717` |
-| SHA-256 | `c8c9cde22b2f1a6a0c18e4d9fc2cd7894c2c8a253d3b0c94468c75c9bc8e4544` |
+| SHA-256 | `7bcf792f944f1177b38e169af6cd399a11487c66f28c24b1fcc0ea6829e6e34b` |
 | 源码 | `hongguo-pad-src/`（完整可编译工程），公开仓库 https://github.com/zhaobinghua283-oss/hongguo-pad |
-| 应用内更新 | 已接入，只走 GitHub 直连自动检测（1.3.2 起移除镜像线路与手动选线路），详见 `out/更新通道与发布说明.md` |
+| 应用内更新 | 已接入，版本检测只走 GitHub 直连自动检测（1.3.2 起移除镜像线路与手动选线路）；1.3.3 起下载更新可另选「蓝奏云下载（备用）」，详见 `out/更新通道与发布说明.md` |
 | 改动补丁 | `out/1.3.0/更新说明-1.3.0.md`（本版说明）；`out/1.2.4/更新说明-1.2.4.md`；`out/1.2.3/更新说明-1.2.3.md`、`out/1.2.2/更新说明-1.2.2.md`、`out/1.2.1/更新说明-1.2.1.md` 及各自 `.patch`；`out/pad-download-1.1.0.patch`（1.0.3 → 1.1.0）；`out/pad-adaptation.patch`（1.0.0 大屏适配） |
 | 开发问题记录 | `out/开发问题与解决方案记录.md`（1.0.0–1.3.0 全部踩坑 + 已实行方案 + 后续追加模板；公开仓库 `docs/开发问题与解决方案记录.md`） |
 
@@ -237,9 +237,9 @@ private fun Activity.isTabletSized(): Boolean {
 
 2026-12-16 起已经接上自建更新通道，**不需要 VPS**：GitHub 免费公开仓库 https://github.com/zhaobinghua283-oss/hongguo-pad 放源码和 Releases，App 通过 HTTPS 读取 `releases/latest/download/update.json` 检查新版本。
 
-- 当前最新版：**1.3.2-pad**（versionCode 132，更新通道精简：只保留 GitHub 直连自动检测，移除 gh-proxy / ghfast.top 镜像与手动选线路；含 1.2.0–1.3.1 的全部改动），首次请手动装 `out/1.3.2/hongguo-pad-1.3.2.apk`；1.2.0–1.3.2 的逐版改动见 `out/1.2.0`、`out/1.2.1`、`out/1.2.2`、`out/1.2.3`、`out/1.2.4`、`out/1.3.0`、`out/1.3.1`、`out/1.3.2` 下的 `更新说明-*.md`；
+- 当前最新版：**1.3.3-pad**（versionCode 133，新增「蓝奏云下载（备用）」：更新弹窗同时提供 GitHub 直连下载与蓝奏云下载两个入口，两条通道都做完整校验；版本检测仍只走 GitHub 直连自动检测），首次请手动装 `out/1.3.3/hongguo-pad-1.3.3.apk`；1.2.0–1.3.3 的逐版改动见 `out/1.2.0`、`out/1.2.1`、`out/1.2.2`、`out/1.2.3`、`out/1.2.4`、`out/1.3.0`、`out/1.3.1`、`out/1.3.2`、`out/1.3.3` 下的 `更新说明-*.md`；
 - 以后有新版本：App 启动时自动检查（可在「我的 → 关于软件 → 启动时检查更新」关闭），或手动点「我的 → 关于软件 → 检查更新」；
-- **1.3.2 起**：下载只走 GitHub 直连（不再有镜像线路与手动选线路，实测镜像长期不可用）；完成后校验大小、SHA-256、包名、版本号、签名证书，再交给系统安装；
+- **1.3.2 起**：版本检测只走 GitHub 直连（不再有镜像线路与手动选线路，实测镜像长期不可用）。**1.3.3 起下载可二选一**：「GitHub 直连下载」或「蓝奏云下载（备用）」（清单带 `lanzou*` 字段时才显示后者）；两条通道下到的是同一个 APK，都校验大小、SHA-256、包名、版本号、签名证书后再交给系统安装；蓝奏云失败可一键改用 GitHub 直连；
 - **1.2.3 修复**：此前加速线路做清单检查时会被 GitHub 签名资源跳转拦下（下载 APK 不受影响），1.2.3 起加速线路检查、下载都正常（实测见 `out/更新通道与发布说明.md` 的 v1.2.3 记录）；1.2.1 / 1.2.2 旧版若「检查更新」提示失败，手动装一次 1.2.3 即可；
 - 首次安装会要求授予「安装未知应用」权限，允许一次即可；
 - 详细发布流程和实测记录见 `out/更新通道与发布说明.md`。
@@ -460,19 +460,41 @@ private fun Activity.isTabletSized(): Boolean {
 
 **说明**：本次只精简「应用内更新」的下载通道；1.3.0 的「取流配置热更新」拉取（GitHub raw → jsDelivr → gh-proxy → ghfast.top）是另一套机制，未改动。
 
+## 四点十三、2026-12-28 蓝奏云备用下载通道（1.3.3）
+
+**需求**：用户要求「添加一个蓝奏云下载通道，下载更新时同步在蓝奏云网盘更新」，并选择「提供蓝奏云账号+密码」「应用内解析蓝奏云直链下载」。版本检测仍只走 GitHub 自动检查（1.3.2 的结论不变）。
+
+**怎么用**：有新版时弹窗上有两个下载按钮——「GitHub 直连下载」和「蓝奏云下载（备用）」。点蓝奏云按钮后，App 自己解析蓝奏云分享页拿临时直链、下载 zip、解压出 APK，再按同一套规则校验（大小 / SHA-256 / 包名 / 版本 / 签名）后交给系统安装。蓝奏云失败会保留提示，可一键改用 GitHub 直连。全程不需要 WebView 或跳浏览器。
+
+**实现要点**：
+
+- `LanzouUpdate.kt`（新增）：分享链接校验（只允许 `https://<主机>.lanzou*.com/<id>`）、`acw_sc__v2` 安全校验（纯 Kotlin，无需 WebView）、分享页 → iframe → ajax → 直链 → 下载的完整解析与下载（桌面 UA、Referer、cookie，最多 5 跳，只允许 https）。
+- `UpdateModels.kt`：`update.json` 新增可选 `lanzouUrl` / `lanzouSha256` / `lanzouSizeBytes`，**要么三个都填、要么都不填**（缺一个、主机不是蓝奏、sha 非 64 位 hex、size 非正数 → 整份清单作废）。
+- `UpdateInstaller.kt` / `UpdateViewModel.kt` / `UpdateDialogs.kt` / `TvUpdateDialog.kt`：下载可选通道（GitHub 直连 / 蓝奏云）；进度、校验、后台静默下载、安装权限流程两条通道共用；蓝奏云下载的是 zip，进度按 zip 大小显示。
+- 发布侧：`release.yml` 新增可选输入 `lanzou_url` / `lanzou_sha256` / `lanzou_size`（填了就写进 `update.json` 并上传 `hongguo-pad-<版本>.apk.zip`）；新增 `lanzou-mirror.yml`（「蓝奏云镜像（可选）」）用于发版后把蓝奏云三字段补写进 `update.json`。蓝奏云免费账号不能分享 APK，所以蓝奏云上放的是只含同一个 APK 的 zip。
+
+**验证（2026-12-28）**：
+
+- 全量单测 `:app:testDebugUnitTest`：71 个测试类 / 627 项，0 失败（新增 `LanzouUpdateTest` 6 项、`UpdateModelsTest` 的 lanzou 字段校验、`BackgroundUpdateFlowTest` 的通道选择/回退 3 项）。
+- GitHub Actions 云端发版 run 52212558932（第一次遇到 maven.aliyun.com 502，重跑成功）→ Release `v1.3.3`（Latest），APK 19,380,172 B，sha256 `7bcf792f…e34b`，`versionCode=133 / 1.3.3-pad`；`lanzou-mirror.yml`（run 52213965457）把 `lanzouUrl` = https://wwanm.lanzouq.com/i6yy94l0fhmf、`lanzouSha256` = `d4efe11c…5fc4`、`lanzouSizeBytes` = 18588368 写进 `update.json`；公网 `releases/latest/download/update.json` 回读一致。
+- 应用内升级（1.3.2 → 1.3.3）：模拟器装 1.3.2 → 冷启动自动弹「新版本 v1.3.3-pad」→「立即下载更新」→ 系统 Update →「App installed.」→ `versionCode=133 / 1.3.3-pad`。
+- 蓝奏云下载端到端：用临时预发布 `v1.3.4-test`（134，非 Latest，验证后已删除）+ 指向该清单的 1.3.3 测试客户端实测——弹窗显示「GitHub 直连下载」「蓝奏云下载（备用）」→ 点蓝奏云 → 进度 26% → 下载完成 → 系统安装 →「App installed.」→ `versionCode=134 / 1.3.4-pad`，首页与「立即播放」正常（00:19/02:08，无 FATAL）；点「GitHub 直连下载」同样成功到 134。
+
+**限制**：蓝奏云是第三方免费网盘，分享页/直链规则以后可能变；变了就改 `LanzouUpdate.kt` 发新版，或先让用户走 GitHub 直连下载。蓝奏云直链带临时签名会过期，App 每次下载都现解析，不写死直链。
+
 ---
 ## 五、装到爸爸设备上
 
 ### 方式一：直接装（推荐）
 
-1. 把 `out/1.3.2/hongguo-pad-1.3.2.apk` 拷到手机/平板（微信传文件、数据线、U 盘都行）；手机上已有 1.3.0 及以后版本的，直接「我的 → 关于软件 → 检查更新」升级即可；
+1. 把 `out/1.3.3/hongguo-pad-1.3.3.apk` 拷到手机/平板（微信传文件、数据线、U 盘都行）；手机上已有 1.3.0 及以后版本的，直接「我的 → 关于软件 → 检查更新」升级即可；
 2. 点开安装，提示"未知来源"时允许；
 3. 装好后桌面出现「红果独立版」图标。
 
 ### 方式二：adb 装
 
 ```bash
-adb install -r hongguo-pad-1.3.2.apk
+adb install -r hongguo-pad-1.3.3.apk
 ```
 
 ### 装完怎么用
@@ -578,8 +600,10 @@ A：源码全在 `hongguo-pad-src/`，我改的就那 10 个文件（`out/pad-ad
 ```
 D:\电脑+手机 dsh\
 ├── out\
-│   ├── 1.3.2\hongguo-pad-1.3.2.apk    ← 装这个（最新）
-│   ├── 1.3.2\更新说明-1.3.2.md         ← 本版说明（更新通道精简：只留 GitHub 直连自动检测）
+│   ├── 1.3.3\hongguo-pad-1.3.3.apk    ← 装这个（最新）
+│   ├── 1.3.3\hongguo-pad-1.3.3.apk.zip ← 蓝奏云备用下载用的 zip（只含同一个 APK）
+│   ├── 1.3.3\update.json               ← 更新清单（含蓝奏云三字段）
+│   ├── 1.3.2\更新说明-1.3.2.md         ← 1.3.2 说明（更新通道精简：只留 GitHub 直连自动检测）
 │   ├── 1.3.1\更新说明-1.3.1.md         ← 1.3.1 说明（云端发版验证版，功能同 1.3.0）
 │   ├── 1.3.0\更新说明-1.3.0.md         ← 1.3.0 说明（取流配置化 + 远程热更新）
 │   ├── 1.2.4\、1.2.3\、1.2.2\、1.2.1\、1.2.0\  ← 各版 APK / 说明 / 补丁
