@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2026-12-28T22:27:36Z",
-  "lastIssue": 6,
-  "lastIssueAt": "2026-12-28T22:27:36Z",
+  "checkedAt": "2026-12-29T19:57:28Z",
+  "lastIssue": 7,
+  "lastIssueAt": "2026-12-29T19:57:28Z",
   "repos": {
     "it00021hot/hongguo-desktop": {
       "sha": "08ba8f2c859df4171bed41e5f3af7de14550d7bf",
       "date": "2026-12-25T11:30:22Z",
       "message": "docs(playback): 更新官方签名取流路径说明",
-      "checkedAt": "2026-12-28T22:27:36Z",
-      "lastIssue": 6
+      "checkedAt": "2026-12-29T19:57:28Z",
+      "lastIssue": 7
     },
     "tsukiyo-zero/hongguoTV": {
-      "sha": "26a2501d3b348f0ec249cb20510ec75bcded6822",
-      "date": "2026-12-28T08:41:22Z",
-      "message": "chore: 合入 TV 0.2.0 正式发布准备",
-      "checkedAt": "2026-12-28T22:27:36Z",
-      "lastIssue": 6
+      "sha": "276e5d72def8425d30bd1ecc66f7c6eb7954da57",
+      "date": "2026-12-29T15:56:35Z",
+      "message": "Merge pull request #203 from tsukiyo-zero/fix-danmaku-opacity",
+      "checkedAt": "2026-12-29T19:57:28Z",
+      "lastIssue": 7
     }
   }
 }
