@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "checkedAt": "2027-01-02T06:12:29Z",
-  "lastIssue": 13,
-  "lastIssueAt": "2027-01-02T06:12:29Z",
+  "checkedAt": "2027-01-02T13:44:12Z",
+  "lastIssue": 14,
+  "lastIssueAt": "2027-01-02T13:44:12Z",
   "repos": {
     "it00021hot/hongguo-desktop": {
-      "sha": "1ad0c9b9e3f4651e54bee781d7bf81d07d70ba83",
-      "date": "2027-01-02T04:42:49Z",
-      "message": "chore(release): 准备 0.10.13",
-      "checkedAt": "2027-01-02T06:12:29Z",
-      "lastIssue": 13
+      "sha": "1b011c6c265434b6ce2d9e29b8063990154ebe9c",
+      "date": "2027-01-02T11:54:13Z",
+      "message": "fix(mobile): 重做横屏全屏控制层样式",
+      "checkedAt": "2027-01-02T13:44:12Z",
+      "lastIssue": 14
     },
     "tsukiyo-zero/hongguoTV": {
       "sha": "4a26f8b0d9c21862f367f12bc6da0e651e965d0c",
       "date": "2026-12-30T02:00:07Z",
       "message": "chore: 合入 TV 0.2.1 正式发布准备",
-      "checkedAt": "2027-01-02T06:12:29Z",
-      "lastIssue": 13
+      "checkedAt": "2027-01-02T13:44:12Z",
+      "lastIssue": 14
     }
   }
 }
